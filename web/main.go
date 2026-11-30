@@ -16,13 +16,14 @@ import (
 	"nas-panel/common"
 	"nas-panel/modules/ai"
 	"nas-panel/modules/apps"
-	"nas-panel/modules/base"
 	"nas-panel/modules/backup"
+	"nas-panel/modules/base"
 	"nas-panel/modules/config"
 	"nas-panel/modules/dashboard"
 	"nas-panel/modules/diagnostics"
 	"nas-panel/modules/diskmgmt"
 	"nas-panel/modules/events"
+	"nas-panel/modules/examplemodule"
 	"nas-panel/modules/filemgmt"
 	"nas-panel/modules/firewall"
 	"nas-panel/modules/hardware"
@@ -85,6 +86,70 @@ func parseVersionFlag(args []string) bool {
 // printVersion 输出单行版本信息，不触碰任何文件/DB/网络/journal。
 func printVersion() {
 	fmt.Printf("nas-panel %s (commit %s, built %s)\n", version.DisplayVersion, version.GitCommit, version.BuildTime)
+}
+
+// registerExampleModuleSDK 接入 Module SDK（common.LifecycleModule）：
+// 示例模块经 common.Registry 接入，与现有裸函数模块在同一个 mux 上
+// 共存。Phase 1 不提供生产态 ServiceExecutor，示例服务永远走
+// examplemodule.NewNoopExecutor()（见 examplemodule/service.go 顶部
+// 说明），不依赖、不改动任何系统状态。
+//
+// 独立抽成函数是为了能在 main_test.go 里对真实接线路径做烟雾测试，
+// 不需要跑整个 main()。
+func registerExampleModuleSDK(mux *http.ServeMux, dataDir string) error {
+	moduleRegistry := common.NewRegistry()
+	moduleRegistry.Register(examplemodule.New(examplemodule.NewNoopExecutor()))
+	return initAndRouteModuleSDK(moduleRegistry, mux, dataDir)
+}
+
+// initAndRouteModuleSDK 按 migrate → init → routes 的固定顺序编排一个
+// common.Registry：先跑 RunMigrationsAll，再跑 InitAll，最后才
+// RoutesAll。任一阶段对某个模块失败，该模块的后续阶段都不会执行——
+// 迁移失败的模块不会进入 Init，Init 失败的模块不会进入 Routes，绝不能
+// 一个模块初始化/迁移失败、却让它的路由装作可用（沉默地提供一个实际
+// 未初始化成功的接口，比完全不注册更危险）。调用方拿到的 error 只用于
+// 日志/告警，不是 fatal 信号（对齐 main() 里 tasks/notifications/apps
+// 等现有模块的 WARNING 且继续运行的既定策略）。
+//
+// 独立抽出便于单测：不需要一个真的会失败的 LifecycleModule 实现就能
+// 验证"失败阻止 RoutesAll"这条规则本身。
+func initAndRouteModuleSDK(moduleRegistry *common.Registry, mux *http.ServeMux, dataDir string) error {
+	ctx := common.InitContext{DataDir: dataDir, Logger: log.Default()}
+
+	migResults := moduleRegistry.RunMigrationsAll(ctx)
+	migFailedModules := map[string]bool{}
+	for _, res := range migResults {
+		if res.Err != nil {
+			log.Printf("ERROR: module %q migration %q failed, Init/Routes will NOT run for it: %v", res.ModuleName, res.MigrationID, res.Err)
+			migFailedModules[res.ModuleName] = true
+		}
+	}
+
+	// 迁移失败的模块必须连 Init 都不调用——不只是不注册路由。拿已注册
+	// 模块的子集重新建一个 Registry，而不是对 moduleRegistry 直接跑
+	// InitAll（那会无条件 Init 每一个模块，包括迁移已失败的）。
+	var failed []string
+	runnable := common.NewRegistry()
+	for _, m := range moduleRegistry.Modules() {
+		if migFailedModules[m.Name()] {
+			failed = append(failed, m.Name())
+			continue
+		}
+		runnable.Register(m)
+	}
+
+	initResults := runnable.InitAll(ctx)
+	for _, res := range initResults {
+		if res.Err != nil {
+			log.Printf("ERROR: module %q init failed, its routes will NOT be registered: %v", res.ModuleName, res.Err)
+			failed = append(failed, res.ModuleName)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("module SDK init failed for %v, routes not registered", failed)
+	}
+	runnable.RoutesAll(mux)
+	return nil
 }
 
 func main() {
@@ -233,6 +298,14 @@ func main() {
 	tasks.RegisterRoutes(mux, ai.IsEnabled)
 	notifications.RegisterRoutes(mux, ai.IsEnabled)
 	triggers.RegisterRoutes(mux, ai.IsEnabled)
+
+	// Module SDK 验证：示例模块经 common.Registry（LifecycleModule）接入，
+	// 与上面的裸函数模块在视觉上独立成块，便于日后审查这段是新 SDK 接线
+	// 而非老模式。任一模块 Init 失败：只告警，不 fatal，不假装它的路由
+	// 可用（对齐上面 tasks/notifications/apps 等模块的既定启动策略）。
+	if err := registerExampleModuleSDK(mux, dataDir); err != nil {
+		log.Printf("WARNING: module SDK registration failed: %v", err)
+	}
 
 	// Serve frontend
 	frontendRoot, _ := fs.Sub(frontendFS, "frontend")
