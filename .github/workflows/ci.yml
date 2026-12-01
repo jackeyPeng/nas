@@ -9,9 +9,9 @@ name: NAS CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
 
 jobs:
   lint:
@@ -49,6 +49,25 @@ jobs:
         with:
           name: coverage-report
           path: web/coverage.out
+
+  verify:
+    name: 严格本地门禁
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache: true
+          cache-dependency-path: web/go.sum
+      - name: 安装严格门禁依赖
+        run: sudo apt-get update && sudo apt-get install -y shellcheck python3
+      - name: 本地基线门禁
+        run: make verify-local
+      - name: gofmt 检查
+        run: make check-format
+      - name: ShellCheck
+        run: make check-shell
 
   build:
     name: 跨平台编译
