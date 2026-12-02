@@ -87,6 +87,7 @@ func TestHandlePoolExtendStream_P1_FullSuccess(t *testing.T) {
 	stub := withStubExec(t, map[string]cmdResponse{
 		"findmnt": {Fn: findmntResponder(map[string]string{"/dev/vg_nas/data": "/mnt/data"}, "xfs")},
 		// isSystemDisk/isDiskInUse 相关命令均默认返回空（非系统盘、未被占用）
+		"/usr/sbin/vgs": {Out: "  vg_nas\n"},
 	})
 
 	req, rec := withSSE("GET", "/api/disk/pool/extend-stream", map[string]string{
@@ -155,7 +156,8 @@ func TestHandlePoolExtendStream_P1_FullSuccess(t *testing.T) {
 func TestHandlePoolExtendStream_P2_DefaultParams(t *testing.T) {
 	withNoopSleep(t)
 	stub := withStubExec(t, map[string]cmdResponse{
-		"findmnt": {Fn: findmntResponder(map[string]string{"/dev/vg_nas/data": "/mnt/data"}, "xfs")},
+		"findmnt":       {Fn: findmntResponder(map[string]string{"/dev/vg_nas/data": "/mnt/data"}, "xfs")},
+		"/usr/sbin/vgs": {Out: "  vg_nas\n"},
 	})
 
 	req, rec := withSSE("GET", "/api/disk/pool/extend-stream", map[string]string{
@@ -240,9 +242,8 @@ func TestHandlePoolExtendStream_P4_SafetyRejection(t *testing.T) {
 
 	t.Run("已在存储池中使用", func(t *testing.T) {
 		withNoopSleep(t)
-		// isDiskInUse 的 pvs 调用不在本轮 seam 路由范围内（brief 只路由 isSystemDisk
-		// 的 findmnt 与 isDiskInUse 的 cat /proc/mdstat），改用同样走 execOutputFn
-		// 的 lsblk FSTYPE 签名分支触发"已占用"判定（hasFstypeSignature）。
+		// isDiskInUse 的 pvs 探测也经过 sudoOutputFn seam；本子场景用 lsblk FSTYPE
+		// 签名分支触发"已占用"判定（hasFstypeSignature），不依赖真实设备。
 		stub := withStubExec(t, map[string]cmdResponse{
 			"findmnt": {Fn: findmntResponder(map[string]string{}, "xfs")},
 			"lsblk": {Fn: func(args []string) (string, error) {
@@ -271,7 +272,8 @@ func TestHandlePoolExtendStream_P4_SafetyRejection(t *testing.T) {
 func TestHandlePoolExtendStream_P5_VgextendFails(t *testing.T) {
 	withNoopSleep(t)
 	stub := withStubExec(t, map[string]cmdResponse{
-		"findmnt": {Fn: findmntResponder(map[string]string{}, "xfs")},
+		"findmnt":       {Fn: findmntResponder(map[string]string{}, "xfs")},
+		"/usr/sbin/vgs": {Out: "  vg_nas\n"},
 		"/usr/sbin/vgextend": {
 			Out: "  Volume group \"vg_nas\" not found",
 			Err: errAny,
@@ -325,7 +327,8 @@ func TestHandlePoolExtendStream_P6_GrowFSFails(t *testing.T) {
 	withNoopSleep(t)
 	withStubExec(t, map[string]cmdResponse{
 		// findmnt 对所有设备都返回空输出 → growFSMountPoint 报"未挂载"
-		"findmnt": {Fn: findmntResponder(map[string]string{}, "xfs")},
+		"findmnt":       {Fn: findmntResponder(map[string]string{}, "xfs")},
+		"/usr/sbin/vgs": {Out: "  vg_nas\n"},
 	})
 
 	req, rec := withSSE("GET", "/api/disk/pool/extend-stream", map[string]string{
@@ -396,11 +399,10 @@ func TestHandlePoolExtendStream_P7_CtxCancelStopsCommandChain(t *testing.T) {
 
 // P8: 磁盘已被占用（已带文件系统签名，模拟 P5/P7 中断后残留的半完成状态：
 // 设备已被用过、带有存量签名）——第二次请求应被 isDiskInUse 拒绝，wipefs
-// 不应被调用（不能对已占用的盘隐式擦除）。isDiskInUse 的 pvs 调用不在本轮
-// seam 路由范围内（P4 已有的已知限制），改用同样走 execOutputFn 的 lsblk
-// FSTYPE 签名分支触发"已占用"判定（hasFstypeSignature），与 P4 的
-// "已在存储池中使用"子场景同一套手法，这里专门验证"重试请求"场景下该拒绝
-// 依然生效、且不会误触发任何写路径命令。
+// 不应被调用（不能对已占用的盘隐式擦除）。这里用 lsblk FSTYPE 签名分支
+// 触发"已占用"判定（hasFstypeSignature），与 P4 的"已在存储池中使用"
+// 子场景同一套手法，专门验证"重试请求"场景下该拒绝依然生效、且不会误
+// 触发任何写路径命令。
 func TestHandlePoolExtendStream_P8_RetryAfterPartialRejectedByDiskInUse(t *testing.T) {
 	withNoopSleep(t)
 	stub := withStubExec(t, map[string]cmdResponse{

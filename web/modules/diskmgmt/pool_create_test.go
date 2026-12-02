@@ -161,3 +161,41 @@ func TestHandlePoolCreateRejectsEmptyDevices(t *testing.T) {
 		t.Errorf("calls = %v, want 0（空设备列表不应触发任何命令）", stub.calledNames())
 	}
 }
+
+func TestHandlePoolCreatePrechecksAllDevicesBeforePvcreate(t *testing.T) {
+	withFakeValidateBlockDeviceList(t)
+	stub := withStubExec(t, map[string]cmdResponse{
+		"findmnt": {Fn: func(args []string) (string, error) {
+			if len(args) > 0 && args[len(args)-1] == "/dev/sdc" {
+				return "/", nil
+			}
+			return "", nil
+		}},
+		"pvs": {Out: "", Err: nil},
+		"cat": {Out: "", Err: nil},
+		"lsblk": {Out: "/dev/sdb\n", Err: nil},
+	})
+
+	w := postPoolCreate(createPoolForm("/dev/sdb,/dev/sdc", "", ""))
+	if w.Code == http.StatusOK {
+		t.Fatalf("status = 200, want rejection of second disk; body=%s", w.Body.String())
+	}
+	if stub.countCalls("/usr/sbin/pvcreate") != 0 {
+		t.Fatalf("pvcreate called before all device prechecks passed: %v", stub.calledNames())
+	}
+}
+
+func TestHandlePoolCreateProbeErrorBlocksPvcreate(t *testing.T) {
+	withFakeValidateBlockDeviceList(t)
+	stub := withStubExec(t, map[string]cmdResponse{
+		"findmnt": {Out: "", Err: fmt.Errorf("findmnt failed")},
+	})
+
+	w := postPoolCreate(createPoolForm("/dev/sdb", "", ""))
+	if w.Code == http.StatusOK {
+		t.Fatalf("status = 200, want probe error rejection; body=%s", w.Body.String())
+	}
+	if stub.countCalls("/usr/sbin/pvcreate") != 0 {
+		t.Fatalf("pvcreate called after probe error: %v", stub.calledNames())
+	}
+}

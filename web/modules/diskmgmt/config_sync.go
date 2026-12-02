@@ -372,7 +372,15 @@ func buildSambaManagedBlock(metas []FolderMeta, nasUser string) string {
 			// per-share 回收站（TODO #25 / Architecture v1.0 第十条）：
 			// .recycle/<user>/ 存于共享目录内，删除=rename（跨设备移动不再 copy+delete），
 			// 恢复=rename 回原路径，保留目录树上下文。hide files 对 SMB 客户端隐藏。
-			sb.WriteString(`   vfs objects = recycle
+			//
+			// 批次5-item7 修复：vfs objects 是 share 级参数，不会与 [global]
+			// 段合并——这里原先只写 `vfs objects = recycle`，会把 [global]
+			// 的 `catia fruit streams_xattr` 整体覆盖掉，导致开了回收站的
+			// 共享对 macOS 客户端失去 fruit 兼容（资源分叉/扩展属性/posix
+			// rename 行为异常）。docs/protocol-service-configs.md §1.5 已
+			// 记录此问题，候选修法是显式把 global 模块带上再加 recycle，
+			// 这里落地该修法。
+			sb.WriteString(`   vfs objects = catia fruit streams_xattr recycle
    recycle:repository = .recycle/%U
    recycle:keeptree = yes
    recycle:versions = yes

@@ -69,7 +69,10 @@ func handleReplaceDisk(w http.ResponseWriter, r *http.Request) {
 	steps = append(steps, "移除 "+oldDevice)
 
 	// 3. Wipe new disk
-	common.SudoExec("/usr/sbin/wipefs", "-a", newDevice)
+	if err := wipeReplacementDisk(newDevice); err != nil {
+		jsonError(w, fmt.Sprintf("清除新盘签名失败: %s", err.Error()), http.StatusInternalServerError)
+		return
+	}
 	steps = append(steps, "清除 "+newDevice+" 签名")
 
 	// 4. Add new disk
@@ -93,6 +96,20 @@ func handleReplaceDisk(w http.ResponseWriter, r *http.Request) {
 		"steps":   steps,
 		"rebuild": rebuildInfo,
 	})
+}
+
+// wipeReplacementDisk 清除换盘流程中新盘上的旧签名/旧超级块。此前直接调
+// common.SudoExec 丢弃返回值，wipefs 失败（如设备忙、权限问题）也会被当成
+// 成功，带着旧签名的盘被继续加入阵列。现在如实返回错误，调用方据此中止流程。
+func wipeReplacementDisk(newDevice string) error {
+	out, err := sudoExecFn("/usr/sbin/wipefs", "-a", newDevice)
+	if err != nil {
+		if out != "" {
+			return fmt.Errorf("%s: %s", out, err.Error())
+		}
+		return err
+	}
+	return nil
 }
 
 // handleScrub starts a RAID scrub (data integrity check)

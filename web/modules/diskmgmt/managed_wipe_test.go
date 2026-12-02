@@ -417,12 +417,21 @@ func TestSkipUnmanagedDisks_AllManaged(t *testing.T) {
 	}
 }
 
+func withFreeDiskProbes(t *testing.T) {
+	t.Helper()
+	orig := execOutputFn
+	execOutputFn = func(name string, args ...string) (string, error) {
+		return "", nil
+	}
+	t.Cleanup(func() { execOutputFn = orig })
+}
+
 // TestWipeManagedTargets_SkipsSystemDisk 验证系统盘命中时跳过该盘记日志，
 // 但不中止——其余目标仍继续处理（"尽力拆除"语义，与 handlePoolDelete 的
-// "拒绝整个操作"不同）。因为 isSystemDisk 内部调用真实 findmnt，这里只验证
-// 返回的 steps 文案结构（findmnt 在测试环境查不到挂载点，不会误判为系统盘，
-// 真正的系统盘分支覆盖已由 storage_test.go 的 isSystemDisk 单测覆盖）。
+// "拒绝整个操作"不同）。这里将 findmnt stub 成成功的空输出，表示目标盘及
+// 分区均未挂载；真正的系统盘分支由 storage_test.go 的单测覆盖。
 func TestWipeManagedTargets_StepsNonEmpty(t *testing.T) {
+	withFreeDiskProbes(t)
 	steps := wipeManagedTargets([]string{"/dev/zz_not_exist"})
 	if len(steps) != 1 {
 		t.Fatalf("got %d steps, want 1", len(steps))
@@ -441,6 +450,7 @@ func TestWipeManagedTargets_EmptyInput(t *testing.T) {
 // "清除磁盘签名 <dev>"——用户完全看不出某块盘的签名其实没擦掉。现在任一
 // 命令失败都必须让该盘对应的 step 文案带上 "✗" 和真实错误，不能假装成功。
 func TestWipeManagedTargets_WipefsFailure_ReportsFailureNotFakeSuccess(t *testing.T) {
+	withFreeDiskProbes(t)
 	orig := sudoExecFn
 	sudoExecFn = func(name string, args ...string) (string, error) {
 		if name == "/usr/sbin/wipefs" {
@@ -462,6 +472,7 @@ func TestWipeManagedTargets_WipefsFailure_ReportsFailureNotFakeSuccess(t *testin
 // mdadm --zero-superblock 失败同理，且与 wipefs 失败互不掩盖——两个都失败时
 // 两条失败原因都应出现在同一条 step 文案里。
 func TestWipeManagedTargets_MdadmAndWipefsBothFail_ReportsBothReasons(t *testing.T) {
+	withFreeDiskProbes(t)
 	orig := sudoExecFn
 	sudoExecFn = func(name string, args ...string) (string, error) {
 		switch name {
@@ -485,6 +496,7 @@ func TestWipeManagedTargets_MdadmAndWipefsBothFail_ReportsBothReasons(t *testing
 
 // 全部成功时 step 文案应保持原有的简洁正常路径格式，不受本次修复影响。
 func TestWipeManagedTargets_Success_NormalStepFormat(t *testing.T) {
+	withFreeDiskProbes(t)
 	orig := sudoExecFn
 	sudoExecFn = func(name string, args ...string) (string, error) { return "", nil }
 	t.Cleanup(func() { sudoExecFn = orig })

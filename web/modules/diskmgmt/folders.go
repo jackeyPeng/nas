@@ -343,14 +343,17 @@ func handleDeleteFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := AddPendingOp(PendingOp{
+		Action: "delete", FolderName: filepath.Base(path), FolderPath: path,
+		Pool: filepath.Dir(path), SambaShare: true,
+	}); err != nil {
+		common.JSONResponse(w, map[string]interface{}{"error": "加入待应用队列失败: " + err.Error()})
+		return
+	}
+
 	common.JSONResponse(w, map[string]interface{}{
 		"message": fmt.Sprintf("文件夹 %s 已加入待应用队列", filepath.Base(path)),
 		"pending": true,
-	})
-
-	AddPendingOp(PendingOp{
-		Action: "delete", FolderName: filepath.Base(path), FolderPath: path,
-		Pool: filepath.Dir(path), SambaShare: true,
 	})
 	common.LogAuditRequest(r, "STORAGE", "删除共享文件夹", fmt.Sprintf("%s -> %s", filepath.Base(path), path), "pending")
 	common.EmitEvent("storage", common.EventWarn, "storage.folder_deleted",

@@ -80,3 +80,21 @@ var validateBlockDeviceListFn = common.ValidateBlockDeviceList
 // 这个 seam，可以注入一个假失败/假成功，单独验证三处的响应组装逻辑，不碰
 // 真实 DB、不影响 pool.go/folders.go/reset.go 等其它 9 个调用点的生产路径。
 var syncAllConfigsFn = SyncAllConfigs
+
+// syncFolderMetaFn 默认指向 SyncFolderMeta（批次2-itemA 修复：
+// handleFolderQuota 的 POST 分支在 setFolderQuota 成功后，需要把新的
+// QuotaGB 同步进 folders.db——SyncFolderMeta 本身依赖真实全局 sqlite
+// 单例连接，同 syncAllConfigsFn 的既有说明，单测无法从外部直接构造
+// "DB 写入失败"场景。这个 seam 只用于注入一次假失败，验证
+// handleFolderQuota 在同步失败时是否如实返回 500、不汇报假成功，不
+// 改变生产路径（默认值即真实 SyncFolderMeta）。
+var syncFolderMetaFn = SyncFolderMeta
+
+// validateBlockDeviceFn 默认指向 common.ValidateBlockDevice；同
+// validateBlockDeviceListFn 的既有说明，该函数对设备路径做真实 os.Stat +
+// ModeDevice 存在性检查，单测环境没有（也不应该创建）真实 /dev/sdX 节点。
+// handlePoolExtend 原先直接调用 common.ValidateBlockDevice，没有走 seam，
+// 导致批次2-itemC 的 vgs 真实性闸门测试无法用假设备路径驱动到闸门代码——
+// 测试注入替身跳过存在性检查，只用于验证 vgs 闸门本身；生产路径仍是真实
+// 校验，不放宽任何检查。
+var validateBlockDeviceFn = common.ValidateBlockDevice

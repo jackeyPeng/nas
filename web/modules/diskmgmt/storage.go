@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -325,10 +326,35 @@ func handleFstab(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-// isSystemDisk checks if device is a system disk
+// isSystemDisk checks if device is a system disk.
+// Item 1/2 修复：findmnt 探测出错时必须 fail-closed（视为系统盘拒绝），不能
+// 像此前那样把错误丢弃、按空输出("不是系统盘")继续——探测异常不等于"安全"。
+//
+// 批次2-itemB 修复：findmnt 对"设备未挂载/分区不存在"这种正常状态会以非 0
+// 状态退出（man findmnt: "exit value is ... 1 on any error (e.g. ... the
+// device path or mountpoint does not exist)"）——命令是真的跑起来了、只是
+// 没有东西可显示，这不等于探测器故障。此前把这种真实 *exec.ExitError 和
+// "findmnt 根本没跑起来"（权限问题、命令不存在等）一概而论统统 fail-closed，
+// 会把所有未挂载的空闲盘误判成系统盘拒绝。现在用 findmntTargetOrExitError
+// 区分：真实 *exec.ExitError（命令确实执行过，只是退出非 0）当作"未挂载/
+// 不存在"继续判断；任何其他类型的错误（命令起不来、权限异常等真正无法
+// 判断的情况）仍然 fail-closed 拒绝。
+//
+// 批次2-itemB-fix2 修复：上面这条"只看 error 类型是不是 *exec.ExitError"的
+// 区分规则本身不够——权限拒绝、参数错误等真实故障在 Go 里同样表现为进程
+// 正常启动、以非 0 状态退出的 *exec.ExitError（命令确实"跑起来了"，只是因为
+// 权限/参数问题而失败），和"设备未挂载/路径不存在"这种合法状态是同一种
+// error 类型，仅凭类型无法区分。必须进一步看 findmnt 的 stderr 内容：
+// 实测（见 findmntTargetOrFailClosed 注释）确认 findmnt 对"未挂载/不存在"
+// 这一合法状态是静默退出 1、stderr 为空；而权限拒绝、未识别选项等真实错误
+// 都会把诊断文本写到 stderr。因此只有"*exec.ExitError 且 stderr 为空"才视为
+// 合法的"未挂载"放行继续判断，stderr 非空的 *exec.ExitError（权限/参数/其他
+// 错误）必须 fail-closed 拒绝，不能被当作任意非零退出码都放行。
 func isSystemDisk(device string) bool {
-	out, _ := execOutputFn("findmnt", "-n", "-o", "TARGET", device)
-	mount := strings.TrimSpace(out)
+	mount, trulyFailed := findmntTargetOrFailClosed(device)
+	if trulyFailed {
+		return true
+	}
 	if mount == "/" || mount == "/boot" || mount == "/boot/efi" {
 		return true
 	}
@@ -342,18 +368,60 @@ func isSystemDisk(device string) bool {
 	for i := 1; i <= 9; i++ {
 		// Standard: sda1, sdb2
 		partDev := fmt.Sprintf("%s%d", baseDevice, i)
-		out2, _ := execOutputFn("findmnt", "-n", "-o", "TARGET", partDev)
-		if strings.TrimSpace(out2) == "/" || strings.TrimSpace(out2) == "/boot" || strings.TrimSpace(out2) == "/boot/efi" {
+		mount2, trulyFailed2 := findmntTargetOrFailClosed(partDev)
+		if trulyFailed2 {
+			return true
+		}
+		if mount2 == "/" || mount2 == "/boot" || mount2 == "/boot/efi" {
 			return true
 		}
 		// NVMe: nvme0n1p1, nvme0n1p2
 		partDevNvme := fmt.Sprintf("%sp%d", device, i)
-		out3, _ := execOutputFn("findmnt", "-n", "-o", "TARGET", partDevNvme)
-		if strings.TrimSpace(out3) == "/" || strings.TrimSpace(out3) == "/boot" || strings.TrimSpace(out3) == "/boot/efi" {
+		mount3, trulyFailed3 := findmntTargetOrFailClosed(partDevNvme)
+		if trulyFailed3 {
+			return true
+		}
+		if mount3 == "/" || mount3 == "/boot" || mount3 == "/boot/efi" {
 			return true
 		}
 	}
 	return false
+}
+
+// findmntTargetOrFailClosed 调用 `findmnt -n -o TARGET <device>` 并区分两类
+// 错误：
+//
+//   - 真实 *exec.ExitError 且 Stderr 为空：命令确实执行过，且是"设备未挂载/
+//     分区不存在"这种正常情况以非 0 状态退出。实测确认（见本文件 git 历史
+//     batch 2-itemB-fix2 的调查记录）：`findmnt -n -o TARGET <device>` 对不存在
+//     或未挂载的设备是**静默**退出 1，不往 stderr 写任何诊断文本；man findmnt
+//     的 EXIT STATUS 一节也只说"exit value is 1 on any error"，并未区分"正常
+//     未挂载"与"真实错误"，因此不能只看退出码或只看错误类型。视为"无挂载点"，
+//     返回空字符串、trulyFailed=false，调用方应继续判断。
+//
+//   - 真实 *exec.ExitError 但 Stderr 非空：命令确实跑起来了，但因为权限拒绝
+//     （如 "Permission denied"）、参数错误（如 "unknown option"/"未识别的
+//     选项"）等真实原因失败并输出了诊断文本。这类错误不能被当作"未挂载"
+//     放行——权限/参数异常时设备的真实挂载状态根本无法确定，必须 fail-closed。
+//
+//   - 任何其他类型的错误（命令起不来、*exec.Error 等）：探测器故障，同样
+//     无法确定设备状态，fail-closed。
+//
+// 调用方（isSystemDisk）只有在 trulyFailed=false 时才继续用返回的 mount 做
+// 挂载点比对；trulyFailed=true 时必须视为"是系统盘"保守拒绝。
+func findmntTargetOrFailClosed(device string) (mount string, trulyFailed bool) {
+	out, err := execOutputFn("findmnt", "-n", "-o", "TARGET", device)
+	if err == nil {
+		return strings.TrimSpace(out), false
+	}
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		return "", true
+	}
+	if len(strings.TrimSpace(string(exitErr.Stderr))) > 0 {
+		return "", true
+	}
+	return "", false
 }
 
 // isDiskInUse checks if device is already an active pool member (LVM PV or RAID array member),
@@ -361,24 +429,33 @@ func isSystemDisk(device string) bool {
 // 扩容/替换盘的「新盘」必须是空闲盘；已挂进某个池/阵列的盘、或带存量数据分区签名的盘，
 // 若被 wipefs 会造成数据丢失。
 func isDiskInUse(device string) bool {
-	// 1) 已是活跃 LVM PV（在某个 VG 里）
-	pvsOut, _ := common.SudoOutput("/usr/sbin/pvs", "--noheadings", "-o", "pv_name")
+	// 1) 已是活跃 LVM PV（在某个 VG 里）；探测错误必须 fail-closed。
+	pvsOut, err := sudoOutputFn("/usr/sbin/pvs", "--noheadings", "-o", "pv_name")
+	if err != nil {
+		return true
+	}
 	for _, line := range strings.Split(pvsOut, "\n") {
 		if strings.TrimSpace(line) == device {
 			return true
 		}
 	}
-	// 2) 已是活跃 RAID 数组成员（/proc/mdstat 的成员列表形如 "sdb[0]"）
-	mdOut, _ := execOutputFn("cat", mdstatPath)
+	// 2) 已是活跃 RAID 数组成员（/proc/mdstat 的成员列表形如 "sdb[0]"）；
+	// 无法读取成员列表时按已占用处理。
+	mdOut, err := execOutputFn("cat", mdstatPath)
+	if err != nil {
+		return true
+	}
 	short := strings.TrimPrefix(device, "/dev/")
 	for _, tok := range strings.Fields(mdOut) {
 		if tok == short || strings.HasPrefix(tok, short+"[") {
 			return true
 		}
 	}
-	// 3) 设备自身或其任一分区带文件系统/swap 签名（整盘 FSTYPE 为空但子分区有存量数据，
-	// 或整盘本身就有 FSTYPE，都算 in use）
-	lsblkOut, _ := execOutputFn("lsblk", "-n", "-r", "-o", "NAME,FSTYPE", device)
+	// 3) 设备自身或其任一分区带文件系统/swap 签名；无法读取时按已占用处理。
+	lsblkOut, err := execOutputFn("lsblk", "-n", "-r", "-o", "NAME,FSTYPE", device)
+	if err != nil {
+		return true
+	}
 	if hasFstypeSignature(lsblkOut) {
 		return true
 	}

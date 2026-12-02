@@ -202,13 +202,28 @@ func handlePoolCreate(w http.ResponseWriter, r *http.Request) {
 
 	var steps []string
 
-	// 1. pvcreate
+	// 0. 统一失败关闭的全设备预检（Item 1 修复）：此前 isSystemDisk 检查与
+	// pvcreate 在同一次循环迭代中交错执行——多盘建池时，前面的盘已经被
+	// pvcreate 破坏性写入之后，才检查到后面某块盘是系统盘/已被占用并中止，
+	// 此时前面盘的数据已经丢失。现在所有设备必须先逐一通过 isSystemDisk +
+	// isDiskInUse 预检，全部通过后才进入下面的破坏性 pvcreate 循环；
+	// isSystemDisk/isDiskInUse 自身已在 storage.go 改为探测出错 fail-closed。
 	for _, dev := range devices {
 		dev = strings.TrimSpace(dev)
 		if isSystemDisk(dev) {
 			jsonError(w, fmt.Sprintf("不允许使用系统盘 %s", dev), http.StatusBadRequest)
 			return
 		}
+		if isDiskInUse(dev) {
+			jsonError(w, fmt.Sprintf("磁盘 %s 已在使用中（已属于某个池/阵列或带有文件系统签名）", dev), http.StatusBadRequest)
+			return
+		}
+	}
+
+	// 1. pvcreate（全部设备预检通过后才执行，任意设备的破坏性写入都不会
+	// 发生在其他设备预检失败之前）
+	for _, dev := range devices {
+		dev = strings.TrimSpace(dev)
 		out, err := sudoExecFn("/usr/sbin/pvcreate", "-f", dev)
 		if err != nil {
 			jsonError(w, fmt.Sprintf("pvcreate 失败: %s", out), http.StatusInternalServerError)
@@ -342,7 +357,7 @@ func handlePoolExtend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 白名单校验（加固轮1 #1）
-	if err := common.ValidateBlockDevice(device); err != nil {
+	if err := validateBlockDeviceFn(device); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -362,11 +377,31 @@ func handlePoolExtend(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, "不允许使用系统盘", http.StatusBadRequest)
 		return
 	}
+	if isDiskInUse(device) {
+		jsonError(w, "磁盘已在使用中（已属于某个池/阵列或带有文件系统签名）", http.StatusBadRequest)
+		return
+	}
+	// 批次2-itemC 修复：此前只校验 vg_name 语法合法（IsValidLVMName），从未
+	// 核实它真的对应当前存活、受管理的卷组——哪怕 vg_name 是用户编的、系统上
+	// 根本不存在的名字，pvcreate/vgextend/lvextend 一样会继续执行（vgextend
+	// 对不存在的 VG 会报错，但 pvcreate 已经把目标设备初始化为物理卷，产生了
+	// 不必要的破坏性副作用）。这里在任何破坏性命令之前，用与 handlePoolDelete
+	// lvm 分支（pool.go ~614-623）一致的 vgs 真实性闸门核实 vg_name 存在，
+	// vgs 探测失败或目标 VG 不存在都 fail-closed 拒绝。
+	vgsOut, vgsErr := sudoOutputFn("/usr/sbin/vgs", "--noheadings", "-o", "vg_name")
+	if vgsErr != nil {
+		jsonError(w, fmt.Sprintf("无法确认卷组 %s 是否存在（vgs 执行失败），为安全起见拒绝扩容: %s", vgName, vgsErr.Error()), http.StatusInternalServerError)
+		return
+	}
+	if !vgsOutputContainsVGName(vgsOut, vgName) {
+		jsonError(w, fmt.Sprintf("卷组 %s 不存在，为安全起见拒绝扩容", vgName), http.StatusConflict)
+		return
+	}
 
 	var steps []string
 
 	// 1. pvcreate
-	out, err := common.SudoExec("pvcreate", "-f", device)
+	out, err := sudoExecFn("/usr/sbin/pvcreate", "-f", device)
 	if err != nil {
 		jsonError(w, fmt.Sprintf("pvcreate 失败: %s", out), http.StatusInternalServerError)
 		return
@@ -374,7 +409,7 @@ func handlePoolExtend(w http.ResponseWriter, r *http.Request) {
 	steps = append(steps, "pvcreate "+device)
 
 	// 2. vgextend
-	out, err = common.SudoExec("/usr/sbin/vgextend", vgName, device)
+	out, err = sudoExecFn("/usr/sbin/vgextend", vgName, device)
 	if err != nil {
 		jsonError(w, fmt.Sprintf("vgextend 失败: %s", out), http.StatusInternalServerError)
 		return
@@ -383,7 +418,7 @@ func handlePoolExtend(w http.ResponseWriter, r *http.Request) {
 
 	// 3. lvextend
 	lvPath := "/dev/" + vgName + "/" + lvName
-	out, err = common.SudoExec("/usr/sbin/lvextend", "-l", "+100%FREE", lvPath)
+	out, err = sudoExecFn("/usr/sbin/lvextend", "-l", "+100%FREE", lvPath)
 	if err != nil {
 		jsonError(w, fmt.Sprintf("lvextend 失败: %s", out), http.StatusInternalServerError)
 		return

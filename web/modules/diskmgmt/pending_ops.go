@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"nas-panel/common"
 )
@@ -148,8 +149,24 @@ func PendingCount() int {
 	return count
 }
 
+// applyPendingMu 串行化整个 ApplyPendingOps：GetPendingOps() 先整表查询出
+// 一份快照，循环跑完逐条执行后才按 succeededIDs 回去逐条 DELETE——这中间
+// 没有任何互斥保护。两次几乎同时的调用（用户手快点了两次"应用"按钮，或
+// 两个浏览器 tab 同时点）会各自拿到包含同一批尚未被删除队列项的快照，
+// 导致同一条 op 被 executeCreateFolder/executeUpdateFolder/
+// executeDeleteFolder 实际执行两次（mkdir 对已存在目录幂等不报错，但
+// chown/ensureFolderUser/ApplyHomeACL/setFolderQuota/rm -rf 等副作用都会
+// 被重复触发，delete 场景下第二次执行还会在元数据已被第一次调用清除后对
+// 同一 path 再跑一次 rm -rf/配额清理，徒增风险）。整条应用流程本身是低频
+// 管理操作（同 quotaMu/syncAllMu 的先例），用一把粗粒度 sync.Mutex 整体
+// 串行化即可，不需要更细粒度的锁（批次5-item6 修复）。
+var applyPendingMu sync.Mutex
+
 // ApplyPendingOps applies all pending operations and clears the queue
 func ApplyPendingOps(r *http.Request) ([]string, error) {
+	applyPendingMu.Lock()
+	defer applyPendingMu.Unlock()
+
 	db := initPendingDB()
 	if db == nil {
 		return nil, fmt.Errorf("数据库未初始化")
@@ -435,6 +452,20 @@ func executeDeleteFolder(op PendingOp) error {
 		}
 		common.SafeWriteFile("/etc/exports", strings.Join(newLines, "\n"))
 		common.SudoExec("exportfs", "-a")
+	}
+
+	// 批次5-item5 修复：此前删除文件夹只做 rm -rf + RemoveFolderMeta，从未
+	// 清理 /etc/projects、/etc/projid 里的 XFS project 配额映射（TODO.md 声称
+	// "删除文件夹时自动清理配额"，代码里并不存在这一步）。目录删掉之后，这条
+	// 映射继续指向一个已经不存在的路径，残留在文件系统和映射文件里；下次
+	// getNextProjectID 算出的新 ID 如果与之冲突，或有人在同一 pool 下新建
+	// 同名文件夹复用到这个 projName，会意外继承到残留的配额限制。现在先查
+	// 现有元数据，若带 QuotaGB>0 则必须在删目录前清理配额，失败要如实报错，
+	// 不能悄悄吞掉导致"✓ delete"却留下孤儿 project 配额。
+	if existing := findFolderMeta(path, op.FolderName); existing != nil && existing.QuotaGB > 0 {
+		if err := setFolderQuota(existing.Pool, path, filepath.Base(existing.Pool), op.FolderName, 0); err != nil {
+			return fmt.Errorf("配额清理失败: %v", err)
+		}
 	}
 
 	// Delete directory

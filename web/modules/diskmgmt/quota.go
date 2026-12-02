@@ -431,6 +431,36 @@ func handleFolderQuota(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// 批次2-itemA 修复：setFolderQuota 只落地 /etc/projects、
+		// /etc/projid 和文件系统上的 xfs project 配额，从未同步 folders.db
+		// 里这条文件夹记录的 QuotaGB——folders.db 是共享文件夹的权威数据源
+		// （见 config_sync.go SyncFolderMeta 注释），配额页面之外任何读取
+		// FolderMeta 的路径看到的都是同步之前的旧值，与文件系统上真实生效
+		// 的配额不一致。现在设置成功后必须同步更新，且不能用部分字段的
+		// FolderMeta 直接调用 SyncFolderMeta——它是整条记录 upsert，传入
+		// 残缺结构会把该文件夹的 Permission/SambaShare/NFSExport/
+		// ValidUsers/WriteUsers 等其他字段抹掉（write_users 事故的同类
+		// 结构性风险）。必须先取出 folders.db 里的既有记录，只改 QuotaGB，
+		// 再整条写回；找不到既有记录或同步失败都视为本次设置失败，
+		// fail-closed 返回 500，不能一边报配额已设置成功一边元数据没跟上。
+		var existing *FolderMeta
+		for _, m := range GetAllFolderMeta() {
+			if m.Path == folderPath {
+				meta := m
+				existing = &meta
+				break
+			}
+		}
+		if existing == nil {
+			jsonError(w, fmt.Sprintf("配额已设置，但在 folders.db 中找不到文件夹 %s 的元数据，同步失败", folderName), http.StatusInternalServerError)
+			return
+		}
+		existing.QuotaGB = quotaGB
+		if err := syncFolderMetaFn(*existing); err != nil {
+			jsonError(w, fmt.Sprintf("配额已设置，但同步元数据失败: %v", err), http.StatusInternalServerError)
+			return
+		}
+
 		msg := fmt.Sprintf("文件夹 %s 配额已设置为 %dGB", folderName, quotaGB)
 		if quotaGB == 0 {
 			msg = fmt.Sprintf("文件夹 %s 配额已取消（无限制）", folderName)

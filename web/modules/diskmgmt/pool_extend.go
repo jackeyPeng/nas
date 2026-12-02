@@ -73,6 +73,19 @@ func handlePoolExtendStream(w http.ResponseWriter, r *http.Request) {
 		sendPoolExtendProgress(w, PoolExtendEvent{Step: "安全检查", Status: "error", Detail: "该磁盘已在存储池中使用，不能用于扩容"})
 		return
 	}
+	// 批次2-itemC 修复：与 handlePoolExtend（表单路径，pool.go）同样的
+	// vgs 真实性闸门，且必须放在第一条破坏性命令（wipefs，比 pvcreate 更早）
+	// 之前——此前这里完全没有核实 vg_name 真的对应一个存活卷组，wipefs 会
+	// 先把目标设备的磁盘签名清掉，哪怕 vg_name 是编的、系统上不存在。
+	vgsOut, vgsErr := sudoOutputFn("/usr/sbin/vgs", "--noheadings", "-o", "vg_name")
+	if vgsErr != nil {
+		sendPoolExtendProgress(w, PoolExtendEvent{Step: "安全检查", Status: "error", Detail: fmt.Sprintf("无法确认卷组 %s 是否存在（vgs 执行失败），为安全起见拒绝扩容: %s", vgName, vgsErr.Error())})
+		return
+	}
+	if !vgsOutputContainsVGName(vgsOut, vgName) {
+		sendPoolExtendProgress(w, PoolExtendEvent{Step: "安全检查", Status: "error", Detail: fmt.Sprintf("卷组 %s 不存在，为安全起见拒绝扩容", vgName)})
+		return
+	}
 
 	totalSteps := 5
 	tracker := newStepTracker(totalSteps, func(ev PoolExtendEvent) error {
