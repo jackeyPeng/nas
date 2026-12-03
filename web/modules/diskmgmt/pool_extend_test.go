@@ -84,6 +84,7 @@ func decodePoolEvents(t *testing.T, raw []string) []PoolExtendEvent {
 // P1: 全链路成功（wipefs→pvcreate→vgextend→lvextend→growFS xfs）
 func TestHandlePoolExtendStream_P1_FullSuccess(t *testing.T) {
 	withNoopSleep(t)
+	withFakeLivePoolByVGName(t, PoolSummary{Type: "lvm", Name: "vg_nas", Device: "/dev/vg_nas"})
 	stub := withStubExec(t, map[string]cmdResponse{
 		"findmnt": {Fn: findmntResponder(map[string]string{"/dev/vg_nas/data": "/mnt/data"}, "xfs")},
 		// isSystemDisk/isDiskInUse 相关命令均默认返回空（非系统盘、未被占用）
@@ -155,6 +156,7 @@ func TestHandlePoolExtendStream_P1_FullSuccess(t *testing.T) {
 // P2: 参数默认值（vg_name/lv_name 留空 → 落到 vg_nas/data 默认值）
 func TestHandlePoolExtendStream_P2_DefaultParams(t *testing.T) {
 	withNoopSleep(t)
+	withFakeLivePoolByVGName(t, PoolSummary{Type: "lvm", Name: "vg_nas", Device: "/dev/vg_nas"})
 	stub := withStubExec(t, map[string]cmdResponse{
 		"findmnt":       {Fn: findmntResponder(map[string]string{"/dev/vg_nas/data": "/mnt/data"}, "xfs")},
 		"/usr/sbin/vgs": {Out: "  vg_nas\n"},
@@ -271,6 +273,7 @@ func TestHandlePoolExtendStream_P4_SafetyRejection(t *testing.T) {
 // lvextend/resize2fs 未被调用，已执行命令序列止于 vgextend（Fix 4 回归）。
 func TestHandlePoolExtendStream_P5_VgextendFails(t *testing.T) {
 	withNoopSleep(t)
+	withFakeLivePoolByVGName(t, PoolSummary{Type: "lvm", Name: "vg_nas", Device: "/dev/vg_nas"})
 	stub := withStubExec(t, map[string]cmdResponse{
 		"findmnt":       {Fn: findmntResponder(map[string]string{}, "xfs")},
 		"/usr/sbin/vgs": {Out: "  vg_nas\n"},
@@ -325,6 +328,7 @@ func TestHandlePoolExtendStream_P5_VgextendFails(t *testing.T) {
 // 末步不置 done、无 complete 事件（A1 同族语义：扩 FS 失败不许静默吞）。
 func TestHandlePoolExtendStream_P6_GrowFSFails(t *testing.T) {
 	withNoopSleep(t)
+	withFakeLivePoolByVGName(t, PoolSummary{Type: "lvm", Name: "vg_nas", Device: "/dev/vg_nas"})
 	withStubExec(t, map[string]cmdResponse{
 		// findmnt 对所有设备都返回空输出 → growFSMountPoint 报"未挂载"
 		"findmnt":       {Fn: findmntResponder(map[string]string{}, "xfs")},

@@ -86,6 +86,14 @@ func handlePoolExtendStream(w http.ResponseWriter, r *http.Request) {
 		sendPoolExtendProgress(w, PoolExtendEvent{Step: "安全检查", Status: "error", Detail: fmt.Sprintf("卷组 %s 不存在，为安全起见拒绝扩容", vgName)})
 		return
 	}
+	// 批次2-根因1修复：同 handlePoolExtend（表单路径，pool.go），vgs 检查
+	// 只能证明卷组存在，不能证明它属于面板纳管的存储池——必须用
+	// findLivePoolByVGNameFn 再核实一次，且必须放在第一条破坏性命令
+	// （wipefs）之前。
+	if _, ok := findLivePoolByVGNameFn(vgName); !ok {
+		sendPoolExtendProgress(w, PoolExtendEvent{Step: "安全检查", Status: "error", Detail: fmt.Sprintf("拒绝扩容：卷组 %s 不属于当前面板纳管的存储池", vgName)})
+		return
+	}
 
 	totalSteps := 5
 	tracker := newStepTracker(totalSteps, func(ev PoolExtendEvent) error {

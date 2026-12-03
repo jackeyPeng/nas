@@ -397,6 +397,16 @@ func handlePoolExtend(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, fmt.Sprintf("卷组 %s 不存在，为安全起见拒绝扩容", vgName), http.StatusConflict)
 		return
 	}
+	// 批次2-根因1修复：上面的 vgs 检查只能证明"卷组存在"，不能证明它属于
+	// 面板纳管的存储池——系统上可能存在面板之外创建、从未挂载到 /data 的
+	// "野卷组"，vgs 对它一样会列出来。这里用 findLivePoolByVGNameFn（基于
+	// buildStorageOverview() 的权威口径：只有在 getExistingDataMounts() 找到
+	// 对应 /data 挂载点的卷组才算纳管）再做一次服务端重解析，证明 vg_name
+	// 确实是面板当前能看到的纳管池之一，才允许进入破坏性步骤。
+	if _, ok := findLivePoolByVGNameFn(vgName); !ok {
+		jsonError(w, fmt.Sprintf("拒绝扩容：卷组 %s 不属于当前面板纳管的存储池", vgName), http.StatusConflict)
+		return
+	}
 
 	var steps []string
 
@@ -522,6 +532,48 @@ func firstLine(s string) string {
 func findLivePoolByTypeDevice(pools []PoolSummary, poolType, poolDevice string) (PoolSummary, bool) {
 	for _, p := range pools {
 		if p.Type == poolType && p.Device == poolDevice {
+			return p, true
+		}
+	}
+	return PoolSummary{}, false
+}
+
+// findLivePoolByDevice 在实时 overview.Pools 中查找与 poolDevice 精确匹配的
+// RAID 类型池（raid0/raid1/raid5/raid6），不要求调用方提前知道 pool_type。
+// handleReplaceDisk 的表单只有 md_device，没有 pool_type——这是
+// findLivePoolByTypeDevice（要求 type+device 都匹配）在换盘场景下无法直接
+// 套用的原因。只用 mdadm --detail 能证明"阵列存在、old_device 是当前成员"，
+// 但不能证明 md_device 属于面板纳管池（例如系统上存在一个面板之外创建、
+// 从未挂载到 /data 的阵列）——mdadm --detail 对这类"野阵列"一样会成功返回。
+// 这里的设备匹配基于 buildStorageOverview() 的权威口径：只有在
+// getExistingDataMounts() 能找到对应 /data 挂载点的阵列才会出现在
+// overview.Pools 里，这正是"纳管"的实际定义。纯函数，供单测；overview 由
+// 调用方传入。
+func findLivePoolByDevice(pools []PoolSummary, poolDevice string) (PoolSummary, bool) {
+	for _, p := range pools {
+		if p.Device != poolDevice {
+			continue
+		}
+		switch p.Type {
+		case "raid0", "raid1", "raid5", "raid6":
+			return p, true
+		}
+	}
+	return PoolSummary{}, false
+}
+
+// findLivePoolByVGName 在实时 overview.Pools 中查找与 vgName 精确匹配的
+// LVM 类型池（批次2-根因1修复）。handlePoolExtend/handlePoolExtendStream
+// 此前只用 vgs 核实 vg_name 在系统上"存在"，但 vgs 对面板之外创建、从未
+// 挂载到 /data 的"野卷组"一样会列出来——这不能证明 vg_name 属于面板纳管
+// 的存储池。这里的匹配基于 buildStorageOverview() 的权威口径：只有在
+// getExistingDataMounts() 能找到对应 /data 挂载点的卷组才会以
+// Type=="lvm"、Name==<VG名>（extractVGName 解析自挂载设备）的形式出现在
+// overview.Pools 里，这正是"纳管"的实际定义，与 findLivePoolByDevice 对
+// RAID 池的处理方式对称。纯函数，供单测；overview 由调用方传入。
+func findLivePoolByVGName(pools []PoolSummary, vgName string) (PoolSummary, bool) {
+	for _, p := range pools {
+		if p.Type == "lvm" && p.Name == vgName {
 			return p, true
 		}
 	}

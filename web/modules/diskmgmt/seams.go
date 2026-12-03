@@ -54,6 +54,37 @@ var findLivePoolFn = func(poolType, poolDevice string) (PoolSummary, bool) {
 	return findLivePoolByTypeDevice(overview.Pools, poolType, poolDevice)
 }
 
+// findLivePoolByDeviceFn 默认指向 findLivePoolByDevice 搭配 buildStorageOverview()
+// 的生产组合（handleReplaceDisk 的纳管归属闸门，batch2 根因2修复）。只用
+// mdadm --detail 能证明阵列存在、old_device 是其当前成员，但不能证明
+// md_device 本身属于面板纳管池——系统上可能存在面板之外创建、从未挂载到
+// /data 的"野阵列"，mdadm --detail 对它一样会成功返回合法输出。这个 seam
+// 把 buildStorageOverview() 的真实只读探测链（df/lsblk/mdadm 等）从
+// handleReplaceDisk 的测试路径里剥离，同 findLivePoolFn 的既有说明——测试
+// 环境没有真实磁盘/挂载点，buildStorageOverview() 必然返回空池列表，闸门
+// 会恒拒绝，导致破坏性命令路径本身无法被测试触达。测试注入时直接返回
+// 构造好的 (PoolSummary, true)，只验证 handleReplaceDisk 在闸门通过后的
+// 行为；生产路径不变。
+var findLivePoolByDeviceFn = func(poolDevice string) (PoolSummary, bool) {
+	overview := buildStorageOverview()
+	return findLivePoolByDevice(overview.Pools, poolDevice)
+}
+
+// findLivePoolByVGNameFn 默认指向 findLivePoolByVGName 搭配
+// buildStorageOverview() 的生产组合（handlePoolExtend/handlePoolExtendStream
+// 的纳管归属闸门，batch2 根因1修复）。只用 vgs 能证明卷组存在，不能证明
+// vg_name 本身属于面板纳管池——系统上可能存在面板之外创建、从未挂载到
+// /data 的"野卷组"，vgs 对它一样会列出来。这个 seam 把 buildStorageOverview()
+// 的真实只读探测链从测试路径里剥离，同 findLivePoolByDeviceFn 的既有
+// 说明——测试环境没有真实磁盘/挂载点，buildStorageOverview() 必然返回空池
+// 列表，闸门会恒拒绝，导致破坏性命令路径本身无法被测试触达。测试注入时
+// 直接返回构造好的 (PoolSummary, true)，只验证闸门通过后的行为；生产
+// 路径不变。
+var findLivePoolByVGNameFn = func(vgName string) (PoolSummary, bool) {
+	overview := buildStorageOverview()
+	return findLivePoolByVGName(overview.Pools, vgName)
+}
+
 // safeWriteFileFn 默认指向 common.SafeWriteFile（Bug 3：GenerateSambaConfig/
 // GenerateNFSConfig 写 smb.conf/exports 失败此前被直接丢弃返回值，现在必须
 // 检查错误并向上传播）；测试注入替身模拟磁盘满/权限问题等写失败场景。
