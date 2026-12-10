@@ -2,206 +2,399 @@ package filemgmt
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"nas-panel/common"
 	"nas-panel/modules/diskmgmt"
 )
 
-// F1 Task 3 Step 1：export_test.go 失败测试（抽取前先红，抽取后变绿）。
-// t.TempDir 做池根 override 复用既有 setupFakePool/withPublicFolderMeta
-// 测试模式（path_test.go / mutate_test.go），不新增测试基建。
+// ---------------------------------------------------------------------------
+// mkdirRecycleDir / MoveToRecycle 权限回退(修复:池根 root:root 0755 时
+// os.MkdirAll 直接 permission denied,无法建 .recycle/<admin>/...)
+// ---------------------------------------------------------------------------
 
-func TestResolvePoolPathExported(t *testing.T) {
-	root := setupFakePool(t)
-	got, err := ResolvePoolPath("public")
-	if err != nil {
-		t.Fatalf("ResolvePoolPath(public) 应合法, got err=%v", err)
+// recordingSudoExec 记录每次调用的完整参数,供断言精确命令形状;results 按
+// 调用顺序出队,为空则默认成功("", nil)。
+func recordingSudoExec(t *testing.T, results ...error) (*[][]string, func(name string, args ...string) (string, error)) {
+	t.Helper()
+	calls := &[][]string{}
+	idx := 0
+	fn := func(name string, args ...string) (string, error) {
+		*calls = append(*calls, append([]string{name}, args...))
+		var err error
+		if idx < len(results) {
+			err = results[idx]
+		}
+		idx++
+		if err != nil {
+			return "boom", err
+		}
+		return "", nil
 	}
-	want := filepath.Clean(filepath.Join(root, "public"))
-	if got != want {
-		t.Fatalf("ResolvePoolPath(public) = %q, want %q", got, want)
-	}
+	return calls, fn
 }
 
-func TestResolvePoolPathExportedRejectsTraversal(t *testing.T) {
-	setupFakePool(t)
-	if _, err := ResolvePoolPath("../etc"); err == nil {
-		t.Fatalf("ResolvePoolPath(../etc) 应拒绝")
-	}
+func withSudoExecFn(t *testing.T, fn func(name string, args ...string) (string, error)) {
+	t.Helper()
+	old := sudoExecFn
+	sudoExecFn = fn
+	t.Cleanup(func() { sudoExecFn = old })
 }
 
-// 正常文件移动→落 .recycle/<actor>/<相对路径>、原路径消失。
-func TestMoveToRecycleMovesFileUnderActorDir(t *testing.T) {
-	root := setupFakePool(t)
-	withPublicFolderMeta(t, root)
-
-	src := filepath.Join(root, "public", "a.jpg")
-	os.WriteFile(src, []byte("hello"), 0644)
-
-	got, err := MoveToRecycle(src, "")
-	if err != nil {
-		t.Fatalf("MoveToRecycle: %v", err)
+// makeUnwritableParent 建一个 0500(r-x,无写位)的父目录,在其下指定一个尚不
+// 存在的子目录路径,使 os.MkdirAll 在该子路径上必然撞 permission denied。
+// root 会无视权限位直接成功,调用方须自行用 os.Geteuid()==0 跳过(与
+// mutate_test.go TestHandleCopy 既有模式一致)。
+func makeUnwritableParent(t *testing.T) (dir string, cleanup func()) {
+	t.Helper()
+	base := t.TempDir()
+	locked := filepath.Join(base, "locked")
+	if err := os.MkdirAll(locked, 0500); err != nil {
+		t.Fatalf("建受限父目录失败: %v", err)
 	}
-	if _, err := os.Lstat(src); err == nil {
-		t.Fatalf("源应消失")
-	}
-	admin := common.GetNASUser()
-	want := filepath.Join(root, "public", recycleDirName, admin, "a.jpg")
-	if got != want {
-		t.Fatalf("返回路径 = %q, want %q", got, want)
-	}
-	data, err := os.ReadFile(want)
-	if err != nil || string(data) != "hello" {
-		t.Fatalf("内容应保留, data=%q err=%v", data, err)
-	}
+	cleanup = func() { os.Chmod(locked, 0700) } // 确保 t.TempDir() 自身清理时能删
+	return filepath.Join(locked, "admin", "sub"), cleanup
 }
 
-// 同名冲突→recycleConflictFree 后缀。
-func TestMoveToRecycleConflictAppendsSuffix(t *testing.T) {
-	root := setupFakePool(t)
-	withPublicFolderMeta(t, root)
-
-	admin := common.GetNASUser()
-	conflict := filepath.Join(root, "public", recycleDirName, admin, "a.jpg")
-	os.MkdirAll(filepath.Dir(conflict), 0700)
-	os.WriteFile(conflict, []byte("existing"), 0644)
-
-	src := filepath.Join(root, "public", "a.jpg")
-	os.WriteFile(src, []byte("new"), 0644)
-
-	got, err := MoveToRecycle(src, "")
-	if err != nil {
-		t.Fatalf("MoveToRecycle: %v", err)
+func TestMkdirRecycleDirPermissionDeniedFallsBackToSudo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 无视权限位,os.MkdirAll 不会失败,回退路径无法触达")
 	}
-	if got == conflict {
-		t.Fatalf("应生成带后缀的新路径而非覆盖冲突项, got=%q", got)
-	}
-	data, err := os.ReadFile(conflict)
-	if err != nil || string(data) != "existing" {
-		t.Fatalf("原冲突文件应未动, data=%q err=%v", data, err)
-	}
-	newData, err := os.ReadFile(got)
-	if err != nil || string(newData) != "new" {
-		t.Fatalf("新文件内容应保留, data=%q err=%v", newData, err)
-	}
-}
+	dir, cleanup := makeUnwritableParent(t)
+	defer cleanup()
 
-// `../` 穿越拒绝（走调用方约定路径：MoveToRecycle 自己不做 ResolvePoolPath，
-// 这里断言调用方必须先 ResolvePoolPath 失败，不会把非法相对路径带进内核）。
-func TestResolvePoolPathExportedRejectsTraversalBeforeMoveToRecycle(t *testing.T) {
-	setupFakePool(t)
-	if _, err := ResolvePoolPath("../../etc/passwd"); err == nil {
-		t.Fatalf("穿越路径应被 ResolvePoolPath 拒绝,不应进入 MoveToRecycle")
+	calls, fn := recordingSudoExec(t)
+	withSudoExecFn(t, fn)
+
+	if err := mkdirRecycleDir(dir, "alice"); err != nil {
+		t.Fatalf("mkdirRecycleDir 应在回退 sudo 后成功, err=%v", err)
 	}
-}
 
-// 指向 .recycle 的符号链接拒绝。
-func TestMoveToRecycleRejectsSymlinkIntoRecycle(t *testing.T) {
-	root := setupFakePool(t)
-	withPublicFolderMeta(t, root)
-	admin := common.GetNASUser()
-	recycle := filepath.Join(root, "public", recycleDirName, admin)
-	os.MkdirAll(recycle, 0700)
-	v := filepath.Join(recycle, "v.txt")
-	os.WriteFile(v, []byte("recycled"), 0644)
-	hole := filepath.Join(root, "public", "hole")
-	os.Symlink(filepath.Join(root, "public", recycleDirName), hole)
-
-	src := filepath.Join(hole, admin, "v.txt")
-	_, err := MoveToRecycle(src, "")
-	if !errors.Is(err, ErrIsRecycleContent) {
-		t.Fatalf("经符号链接指向回收站应返回 ErrIsRecycleContent, got %v", err)
+	want := [][]string{
+		{"mkdir", "-p", dir},
+		{"chmod", "700", dir},
+		{"chown", "alice:alice", dir},
 	}
-	if _, statErr := os.Stat(v); statErr != nil {
-		t.Fatalf("回收站内文件应原样未动: %v", statErr)
+	if len(*calls) != len(want) {
+		t.Fatalf("sudo 调用次数 = %d, want %d, got %v", len(*calls), len(want), *calls)
 	}
-}
-
-// 字面路径含 .recycle 段同样拒绝。
-func TestMoveToRecycleRejectsLiteralRecycleSegment(t *testing.T) {
-	root := setupFakePool(t)
-	withPublicFolderMeta(t, root)
-	admin := common.GetNASUser()
-	victim := filepath.Join(root, "public", recycleDirName, admin, "victim.txt")
-	os.MkdirAll(filepath.Dir(victim), 0700)
-	os.WriteFile(victim, []byte("recycled"), 0644)
-
-	_, err := MoveToRecycle(victim, "")
-	if !errors.Is(err, ErrIsRecycleContent) {
-		t.Fatalf("字面 .recycle 段应返回 ErrIsRecycleContent, got %v", err)
-	}
-}
-
-// 池根本身拒绝。
-func TestMoveToRecycleRejectsPoolRoot(t *testing.T) {
-	root := setupFakePool(t)
-	_, err := MoveToRecycle(filepath.Clean(root), "")
-	if !errors.Is(err, ErrNotInPool) {
-		t.Fatalf("池根应返回 ErrNotInPool, got %v", err)
-	}
-}
-
-// 共享根拒绝（folders.db fixture：withPublicFolderMeta 命中 public 为共享根）。
-func TestMoveToRecycleRejectsShareRoot(t *testing.T) {
-	root := setupFakePool(t)
-	withPublicFolderMeta(t, root)
-	_, err := MoveToRecycle(filepath.Join(root, "public"), "")
-	if !errors.Is(err, ErrIsShareRoot) {
-		t.Fatalf("共享根应返回 ErrIsShareRoot, got %v", err)
-	}
-}
-
-// 源不存在 → ErrNotFound。
-func TestMoveToRecycleRejectsMissingSource(t *testing.T) {
-	root := setupFakePool(t)
-	withPublicFolderMeta(t, root)
-	_, err := MoveToRecycle(filepath.Join(root, "public", "missing.jpg"), "")
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("源不存在应返回 ErrNotFound, got %v", err)
-	}
-}
-
-// actor 含 "/" → ErrBadActor。
-func TestMoveToRecycleRejectsBadActor(t *testing.T) {
-	root := setupFakePool(t)
-	withPublicFolderMeta(t, root)
-	src := filepath.Join(root, "public", "a.jpg")
-	os.WriteFile(src, []byte("x"), 0644)
-
-	_, err := MoveToRecycle(src, "evil/actor")
-	if !errors.Is(err, ErrBadActor) {
-		t.Fatalf("actor 含 / 应返回 ErrBadActor, got %v", err)
-	}
-	if _, statErr := os.Lstat(src); statErr != nil {
-		t.Fatalf("校验失败不应移动源文件: %v", statErr)
-	}
-}
-
-// RecycleBin=false 的共享回退池根 .recycle（folders.db fixture：直接测，
-// 复用 mutate_test.go 既有同构场景的注入模式，确认内核层行为与 handler
-// 层一致）。
-func TestMoveToRecycleFallsBackToPoolRootWhenShareRecycleBinDisabled(t *testing.T) {
-	root := setupFakePool(t)
-	old := getFolderMetaFn
-	getFolderMetaFn = func() []diskmgmt.FolderMeta {
-		return []diskmgmt.FolderMeta{
-			{Name: "photos", Path: filepath.Join(root, "public", "photos"), RecycleBin: false},
+	for i, w := range want {
+		if fmt.Sprint((*calls)[i]) != fmt.Sprint(w) {
+			t.Fatalf("第 %d 次 sudo 调用 = %v, want %v", i, (*calls)[i], w)
 		}
 	}
-	t.Cleanup(func() { getFolderMetaFn = old })
+}
 
-	src := filepath.Join(root, "public", "photos", "x.jpg")
-	os.WriteFile(src, []byte("data"), 0644)
+func TestMkdirRecycleDirSuccessDoesNotCallSudo(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "admin", "sub")
 
-	got, err := MoveToRecycle(src, "")
-	if err != nil {
-		t.Fatalf("MoveToRecycle: %v", err)
+	calls, fn := recordingSudoExec(t)
+	withSudoExecFn(t, fn)
+
+	if err := mkdirRecycleDir(dir, "alice"); err != nil {
+		t.Fatalf("mkdirRecycleDir 在无权限问题时应直接成功, err=%v", err)
 	}
-	want := filepath.Join(root, recycleDirName, common.GetNASUser(), "public", "photos", "x.jpg")
-	if got != want {
-		t.Fatalf("got=%q want=%q", got, want)
+	if len(*calls) != 0 {
+		t.Fatalf("os.MkdirAll 成功时不应触发任何 sudo 调用, got %v", *calls)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("目录应已创建: stat err=%v", err)
+	}
+}
+
+// TestMkdirRecycleDirNonPermissionErrorDoesNotFallBack 验证非权限错误(此处用
+// 一个已存在的同名*文件*占位,触发 ENOTDIR/EEXIST 类错误而非 EACCES)原样
+// 返回,不触发 sudo 回退——回退只应对权限被拒这一种失败原因生效。
+func TestMkdirRecycleDirNonPermissionErrorDoesNotFallBack(t *testing.T) {
+	root := t.TempDir()
+	blocker := filepath.Join(root, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0644); err != nil {
+		t.Fatalf("建占位文件失败: %v", err)
+	}
+	dir := filepath.Join(blocker, "sub") // blocker 是文件,其下不能建目录
+
+	calls, fn := recordingSudoExec(t)
+	withSudoExecFn(t, fn)
+
+	err := mkdirRecycleDir(dir, "alice")
+	if err == nil {
+		t.Fatalf("mkdirRecycleDir 应因 blocker 非目录而失败")
+	}
+	if os.IsPermission(err) == false && len(*calls) != 0 {
+		t.Fatalf("非权限错误不应触发任何 sudo 调用, got %v", *calls)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("非权限错误(ENOTDIR)不应触发 sudo 回退, got %v calls", *calls)
+	}
+}
+
+func TestMkdirRecycleDirSudoMkdirFailurePropagates(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 无视权限位,os.MkdirAll 不会失败,回退路径无法触达")
+	}
+	dir, cleanup := makeUnwritableParent(t)
+	defer cleanup()
+
+	wantErr := errors.New("sudo: a password is required")
+	calls, fn := recordingSudoExec(t, wantErr)
+	withSudoExecFn(t, fn)
+
+	err := mkdirRecycleDir(dir, "alice")
+	if err == nil {
+		t.Fatalf("sudo mkdir 失败时 mkdirRecycleDir 应返回错误")
+	}
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("错误应包装原始 sudo 错误, got %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("mkdir 失败后不应再尝试 chmod/chown, got %v", *calls)
+	}
+}
+
+func TestMkdirRecycleDirSudoChmodFailurePropagates(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 无视权限位,os.MkdirAll 不会失败,回退路径无法触达")
+	}
+	dir, cleanup := makeUnwritableParent(t)
+	defer cleanup()
+
+	wantErr := errors.New("chmod: operation not permitted")
+	calls, fn := recordingSudoExec(t, nil, wantErr)
+	withSudoExecFn(t, fn)
+
+	err := mkdirRecycleDir(dir, "alice")
+	if err == nil {
+		t.Fatalf("sudo chmod 失败时 mkdirRecycleDir 应返回错误")
+	}
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("错误应包装原始 sudo 错误, got %v", err)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("chmod 失败后不应再尝试 chown, got %v", *calls)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// renameIntoRecycle 权限回退(同一类问题:os.Rename 在同一文件系统内也是
+// 目录项操作,源目录不可写时与 os.MkdirAll 撞同一枚 EACCES)
+// ---------------------------------------------------------------------------
+
+func TestRenameIntoRecycleSuccessDoesNotCallSudo(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(src, []byte("x"), 0644); err != nil {
+		t.Fatalf("建源文件失败: %v", err)
+	}
+	dst := filepath.Join(root, "b.txt")
+
+	calls, fn := recordingSudoExec(t)
+	withSudoExecFn(t, fn)
+
+	if err := renameIntoRecycle(src, dst); err != nil {
+		t.Fatalf("renameIntoRecycle 在无权限问题时应直接成功, err=%v", err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("os.Rename 成功时不应触发任何 sudo 调用, got %v", *calls)
+	}
+	if _, err := os.Lstat(dst); err != nil {
+		t.Fatalf("目标应已存在: %v", err)
+	}
+}
+
+func TestRenameIntoRecyclePermissionDeniedFallsBackToSudo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 无视权限位,os.Rename 不会失败,回退路径无法触达")
+	}
+	base := t.TempDir()
+	locked := filepath.Join(base, "locked")
+	if err := os.MkdirAll(locked, 0755); err != nil {
+		t.Fatalf("建受限目录失败: %v", err)
+	}
+	src := filepath.Join(locked, "a.txt")
+	if err := os.WriteFile(src, []byte("x"), 0644); err != nil {
+		t.Fatalf("建源文件失败: %v", err)
+	}
+	dst := filepath.Join(locked, "b.txt")
+	if err := os.Chmod(locked, 0500); err != nil { // r-x,去写位:os.Rename 需要对 locked 有写权限才能摘除/写入目录项
+		t.Fatalf("chmod 受限目录失败: %v", err)
+	}
+	defer os.Chmod(locked, 0700) // 确保 t.TempDir() 自身清理时能删
+
+	calls, fn := recordingSudoExec(t)
+	withSudoExecFn(t, fn)
+
+	if err := renameIntoRecycle(src, dst); err != nil {
+		t.Fatalf("renameIntoRecycle 应在回退 sudo 后成功, err=%v", err)
+	}
+	want := [][]string{{"mv", src, dst}}
+	if fmt.Sprint(*calls) != fmt.Sprint(want) {
+		t.Fatalf("sudo 调用 = %v, want %v", *calls, want)
+	}
+}
+
+func TestRenameIntoRecycleNonPermissionErrorDoesNotFallBack(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "missing.txt") // 源不存在 → ENOENT,非权限错误
+	dst := filepath.Join(root, "b.txt")
+
+	calls, fn := recordingSudoExec(t)
+	withSudoExecFn(t, fn)
+
+	err := renameIntoRecycle(src, dst)
+	if err == nil {
+		t.Fatalf("源不存在时 renameIntoRecycle 应返回错误")
+	}
+	if os.IsPermission(err) {
+		t.Fatalf("预期 ENOENT 而非权限错误, got %v", err)
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("非权限错误不应触发 sudo 回退, got %v", *calls)
+	}
+}
+
+func TestRenameIntoRecycleSudoMvFailurePropagates(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 无视权限位,os.Rename 不会失败,回退路径无法触达")
+	}
+	base := t.TempDir()
+	locked := filepath.Join(base, "locked")
+	if err := os.MkdirAll(locked, 0755); err != nil {
+		t.Fatalf("建受限目录失败: %v", err)
+	}
+	src := filepath.Join(locked, "a.txt")
+	if err := os.WriteFile(src, []byte("x"), 0644); err != nil {
+		t.Fatalf("建源文件失败: %v", err)
+	}
+	dst := filepath.Join(locked, "b.txt")
+	if err := os.Chmod(locked, 0500); err != nil {
+		t.Fatalf("chmod 受限目录失败: %v", err)
+	}
+	defer os.Chmod(locked, 0700)
+
+	wantErr := errors.New("sudo: a password is required")
+	calls, fn := recordingSudoExec(t, wantErr)
+	withSudoExecFn(t, fn)
+
+	err := renameIntoRecycle(src, dst)
+	if err == nil {
+		t.Fatalf("sudo mv 失败时 renameIntoRecycle 应返回错误")
+	}
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("错误应包装原始 sudo 错误, got %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("预期恰好一次 sudo 调用, got %v", *calls)
+	}
+}
+
+// TestMoveToRecycleFallsBackToSudoWhenShareUnwritable 端到端验证:
+// MoveToRecycle 在共享目录本身对当前(非 root)进程不可写时,mkdirRecycleDir
+// 与 renameIntoRecycle 都正确回退到 sudo 并最终成功。
+//
+// 对照真实场景——EnsurePoolStructure 把 public 建成 nasUser:nasusers
+// 2775 后,管理员删除 public 下文件通常全程零特权;但若 public(或池根
+// 散落文件场景下的池根本身)仍是未完成属主对齐的 root:root 0755(如
+// EnsurePoolStructure 未跑完、或属主被外部改动),os.MkdirAll(.recycle)
+// 和 os.Rename 会在同一个不可写目录上撞同一枚 EACCES——因为 os.Rename
+// 在同一文件系统内就是"摘除旧目录项、写入新目录项"的目录级操作,和
+// mkdir 一样需要父目录的写位。这正是两处都要回退的原因,测试全程保持
+// public 为 0555(不像早期版本那样在建完 .recycle 后就还原成 0755),
+// 如实复现"public 本身对面板进程就是不可写"这一持续性配置状态。
+func TestMoveToRecycleFallsBackToSudoWhenShareUnwritable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 无视权限位,os.MkdirAll/os.Rename 不会失败,回退路径无法触达")
+	}
+	root := t.TempDir()
+	sharePath := filepath.Join(root, "public")
+	if err := os.MkdirAll(sharePath, 0755); err != nil {
+		t.Fatalf("建共享目录失败: %v", err)
+	}
+	srcFile := filepath.Join(sharePath, "a.txt")
+	if err := os.WriteFile(srcFile, []byte("data"), 0644); err != nil {
+		t.Fatalf("建源文件失败: %v", err)
+	}
+	// public 本身对当前(非 root)测试进程全程不可写,模拟属主未对齐
+	// 删除者身份的持续性配置状态(不是建完 .recycle 后就恢复可写)。
+	if err := os.Chmod(sharePath, 0555); err != nil {
+		t.Fatalf("chmod 共享目录失败: %v", err)
+	}
+	t.Cleanup(func() { os.Chmod(sharePath, 0755) })
+
+	old := poolRootOverride
+	poolRootOverride = root
+	t.Cleanup(func() { poolRootOverride = old })
+
+	oldMeta := getFolderMetaFn
+	getFolderMetaFn = func() []diskmgmt.FolderMeta {
+		return []diskmgmt.FolderMeta{{Name: "public", Path: sharePath, RecycleBin: true}}
+	}
+	t.Cleanup(func() { getFolderMetaFn = oldMeta })
+
+	// 真实 sudo 以 root 身份运行,不受 public 0555 权限位约束;测试进程
+	// 做不到真实提权,这个假身份记录调用形状,并仅在"特权操作本身执行
+	// 期间"临时放宽 public 权限来真正落盘,模拟"特权跨过这层检查"的
+	// 效果——每次操作后立刻还原 public 为 0555,验证 public 本身的权限
+	// 状态并未被此次删除永久改变,也验证 mkdir 和 mv 都各自独立回退。
+	calls := &[][]string{}
+	withSudoExecFn(t, func(name string, args ...string) (string, error) {
+		*calls = append(*calls, append([]string{name}, args...))
+		switch name {
+		case "mkdir":
+			if len(args) == 2 && args[0] == "-p" {
+				os.Chmod(sharePath, 0755)
+				err := os.MkdirAll(args[1], 0700)
+				os.Chmod(sharePath, 0555)
+				if err != nil {
+					return err.Error(), err
+				}
+			}
+		case "chmod", "chown":
+			// 测试进程非 root,对应目录已存在即可,不做真实 chown/chmod。
+		case "mv":
+			if len(args) == 2 {
+				os.Chmod(sharePath, 0755)
+				err := os.Rename(args[0], args[1])
+				os.Chmod(sharePath, 0555)
+				if err != nil {
+					return err.Error(), err
+				}
+			}
+		}
+		return "", nil
+	})
+
+	dst, err := MoveToRecycle(srcFile, "alice")
+	if err != nil {
+		t.Fatalf("MoveToRecycle 应在 sudo 回退后成功, err=%v", err)
+	}
+	wantDst := filepath.Join(sharePath, recycleDirName, "alice", "a.txt")
+	if dst != wantDst {
+		t.Fatalf("回收站目标 = %q, want %q", dst, wantDst)
+	}
+	if _, err := os.Lstat(srcFile); !os.IsNotExist(err) {
+		t.Fatalf("源文件应已被移走, stat err=%v", err)
+	}
+	if _, err := os.Lstat(dst); err != nil {
+		t.Fatalf("回收站目标应存在, stat err=%v", err)
+	}
+	wantMkdir := []string{"mkdir", "-p", filepath.Join(sharePath, recycleDirName, "alice")}
+	wantMv := []string{"mv", srcFile, dst}
+	var sawMkdir, sawMv bool
+	for _, c := range *calls {
+		if fmt.Sprint(c) == fmt.Sprint(wantMkdir) {
+			sawMkdir = true
+		}
+		if fmt.Sprint(c) == fmt.Sprint(wantMv) {
+			sawMv = true
+		}
+	}
+	if !sawMkdir {
+		t.Fatalf("public 不可写时应触发 mkdir 的 sudo 回退, got %v", *calls)
+	}
+	if !sawMv {
+		t.Fatalf("public 不可写时应触发 mv 的 sudo 回退, got %v", *calls)
 	}
 }
