@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"nas-panel/common"
+	"nas-panel/modules/apps/platform"
 )
 
 // installedApp 对应 installed 表一行：已安装应用的台账记录。
@@ -84,6 +85,10 @@ func openAppsDB(dataDir string) (*sql.DB, error) {
 	if err := createExternalAppsTable(db); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if err := platform.MigrateSchema(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("应用平台 schema 迁移失败: %w", err)
 	}
 	return db, nil
 }
