@@ -611,3 +611,16 @@ git commit -m "feat(apps-platform): Orchestrator 状态机与 app_operations 持
   - `go test ./modules/apps/platform -run 'TestNormalizeRequested|TestGrantDigest|TestGrantDiff' -v` → 三条全部 PASS
 - 开发机只做 `go build ./... / go vet ./... / gofmt -l`（均由 opencode 执行，输出见 `docs/opencode/2026-12-15-grant-task4/TASK-REPORT.md`）。
 - 下一任务：Task 5（Orchestrator），依赖 `GrantDigest`，可直接开工。
+
+### Task 5（2026-12-15 完成）
+
+- 交付：`web/modules/apps/platform/orchestrator.go`（183 行）+ `orchestrator_test.go`（136 行），opencode 执行、人工复核、测试机验证。
+- 与计划的两处必要修整（均不改语义，记录在此以免后续误读）：
+  1. 测试替身改名 `orchestratorFakeProvider`/`orchestratorFakeRuntime`——同包已有 `registry_test.go` 的 `fakeProvider`/`fakeRuntime`，同名会重复声明。
+  2. `Execute` 按计划调用 `provider.Resolve → runtime.Prepare → runtime.Start`，`recordFailure` 用 upsert（注册表解析失败时也可能没有初始行）。
+- 验证（测试机 10.216.10.57）：
+  - `go vet ./modules/apps/platform` → 通过
+  - `go test ./modules/apps/platform -count=1` → `ok nas-panel/modules/apps/platform 0.020s`（新旧用例全绿）
+  - 单跑 `TestExecuteWalksThroughStatesAndPersistsDigest` → PASS（覆盖 resolved→health 全链 + `grant_digest` 落库一致性）
+- 已知的自留问题（不影响本任务门禁，留给 Task 6）：`newID` 注入点目前未被 `Execute` 消费（操作 ID 由调用方传入），Task 6 接真实 Runtime 时要么用它生成 ID，要么删掉以免悬空注入点。
+- 下一任务：Task 6（把托管包装载迁到 managed-package + native-systemd），是本计划里第一次产生真实副作用的迁移，需要先在测试机建立"装/升/删"回归基线。
