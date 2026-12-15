@@ -45,7 +45,7 @@ func setupHealthTest(t *testing.T) *fakeExecutor {
 // 测试场景使用；真正测桥行为的用例在 bridge_test.go 的 fakeMQTTConnector。
 type noopMQTTConnectorForTest struct{}
 
-func (*noopMQTTConnectorForTest) Connect() error                                      { return nil }
+func (*noopMQTTConnectorForTest) Connect() error                           { return nil }
 func (*noopMQTTConnectorForTest) Publish(string, byte, bool, []byte) error { return nil }
 
 func TestProbeComponentHealthRunningOnSuccess(t *testing.T) {

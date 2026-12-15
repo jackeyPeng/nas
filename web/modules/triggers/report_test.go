@@ -52,8 +52,8 @@ func TestBuildWeeklyReportFieldsExact(t *testing.T) {
 			{ID: "job-done-in", Status: tasks.StatusDone, FinishedAt: finishedAt(now.Add(-2 * 24 * time.Hour))},
 			{ID: "job-failed-in", Status: tasks.StatusFailed, FinishedAt: finishedAt(now.Add(-1 * time.Hour))},
 			{ID: "job-done-out", Status: tasks.StatusDone, FinishedAt: finishedAt(now.Add(-8 * 24 * time.Hour))}, // 超出本周
-			{ID: "job-running", Status: tasks.StatusRunning, FinishedAt: nil},                                   // 未完成，不计
-			{ID: "job-boundary", Status: tasks.StatusDone, FinishedAt: finishedAt(weekStart)},                   // 恰好 7 天前：应计入
+			{ID: "job-running", Status: tasks.StatusRunning, FinishedAt: nil},                                    // 未完成，不计
+			{ID: "job-boundary", Status: tasks.StatusDone, FinishedAt: finishedAt(weekStart)},                    // 恰好 7 天前：应计入
 		}
 	}
 	reportCountersFunc = func(id string) map[string]int64 {

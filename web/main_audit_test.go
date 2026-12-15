@@ -3,8 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"

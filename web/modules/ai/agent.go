@@ -276,9 +276,9 @@ func (a *toolCallAggregator) toolCalls() []ToolCall {
 //  2. 返回里没有 tool_calls 就终止，Reply = message.Content；
 //  3. 有 tool_calls 则逐个处理：
 //     - ValidateArgs 失败 → 把错误信息按回填格式作为 role=tool 结果塞回历史，
-//       循环继续（模型可据此自纠，不中断整轮对话）；
+//     循环继续（模型可据此自纠，不中断整轮对话）；
 //     - 工具是写操作（Write=true）→ 不执行，生成 PendingAction，立即终止循环
-//       （整轮返回，哪怕 tool_calls 里还有其他项，也不再处理——确认门优先）；
+//     （整轮返回，哪怕 tool_calls 里还有其他项，也不再处理——确认门优先）；
 //     - 只读工具 → 调 Exec，结果按回填格式塞回历史继续循环；
 //  4. 工具调用次数超过 cfg.MaxToolCalls 时强制终止，返回已收集的内容
 //     （Reply 留空或模型此前的文本，调用方应据此知会用户"已达上限"）。

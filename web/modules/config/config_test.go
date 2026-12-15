@@ -16,7 +16,7 @@ func TestValidateSambaShareFields_Valid(t *testing.T) {
 
 func TestValidateSambaShareFields_NewlineInjection(t *testing.T) {
 	cases := []struct {
-		name                       string
+		name                      string
 		path, comment, validUsers string
 	}{
 		{"path 换行注入", "/data/nas1/x\n   root preexec = /bin/sh\n[evil]", "", ""},

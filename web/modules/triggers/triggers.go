@@ -453,4 +453,3 @@ func handleSuggestionSubroute(w http.ResponseWriter, r *http.Request) {
 	common.LogAuditRequest(r, "TRIGGERS", "忽略建议", "suggestion_id="+id, "success")
 	common.JSONResponse(w, map[string]interface{}{"ok": true})
 }
-

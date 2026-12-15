@@ -548,10 +548,10 @@ func TestHandlePoolDeleteLVMLvremoveFailureAbortsBeforeVgremove(t *testing.T) {
 	withFakeDeviceIdentity(t)
 	withFakeLivePool(t, PoolSummary{Type: "lvm", Device: "/dev/vg_nas"})
 	stub := withStubExec(t, map[string]cmdResponse{
-		"/usr/sbin/vgs": {Out: "  vg_nas\n", Err: nil},
-		"/usr/sbin/pvs": {Out: "/dev/sdb /dev/sdc", Err: nil},
-		"/usr/sbin/lvs": {Out: "data /dev/vg_nas/data\n", Err: nil},
-		"findmnt":       {Out: "", Err: nil},
+		"/usr/sbin/vgs":      {Out: "  vg_nas\n", Err: nil},
+		"/usr/sbin/pvs":      {Out: "/dev/sdb /dev/sdc", Err: nil},
+		"/usr/sbin/lvs":      {Out: "data /dev/vg_nas/data\n", Err: nil},
+		"findmnt":            {Out: "", Err: nil},
 		"/usr/sbin/lvremove": {Out: "", Err: fmt.Errorf("Logical volume vg_nas/data is used by another device")},
 	})
 

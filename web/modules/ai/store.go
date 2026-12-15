@@ -84,11 +84,11 @@ func closeAIDBForTest() {
 
 // StoredMessage 是从 sqlite 读出的一条消息，供 LoadConversation 使用。
 type StoredMessage struct {
-	Role      string
-	Content   string
-	ToolCalls string // JSON 编码的 []ToolCall，assistant 发起工具调用时非空
+	Role       string
+	Content    string
+	ToolCalls  string // JSON 编码的 []ToolCall，assistant 发起工具调用时非空
 	ToolCallID string
-	Name      string
+	Name       string
 }
 
 // SaveMessage 把一条消息落库。toolCalls 是该消息携带的工具调用（JSON 编码，

@@ -55,16 +55,16 @@ type StorageAlert struct {
 
 // PoolSummary 存储池 — RAID/LVM VG/单盘，不暴露底层实现
 type PoolSummary struct {
-	Name        string          `json:"name"`         // 内部名(nas1, vg_nas)
-	DisplayName string          `json:"display_name"` // 存储池1
-	Type        string          `json:"type"`         // lvm, raid1, raid5, raid6, single
-	RaidLevel   string          `json:"raid_level"`   // "1","5","6","" (UI 不直接展示)
-	Device      string          `json:"device"`       // /dev/md0, /dev/vg_nas (UI 不展示)
-	Size        string          `json:"size"`         // 池总容量(各 Volume 之和)
-	Used        string          `json:"used"`
-	Avail       string          `json:"avail"`
-	Percent     string          `json:"percent"`
-	Healthy     bool            `json:"healthy"`
+	Name        string `json:"name"`         // 内部名(nas1, vg_nas)
+	DisplayName string `json:"display_name"` // 存储池1
+	Type        string `json:"type"`         // lvm, raid1, raid5, raid6, single
+	RaidLevel   string `json:"raid_level"`   // "1","5","6","" (UI 不直接展示)
+	Device      string `json:"device"`       // /dev/md0, /dev/vg_nas (UI 不展示)
+	Size        string `json:"size"`         // 池总容量(各 Volume 之和)
+	Used        string `json:"used"`
+	Avail       string `json:"avail"`
+	Percent     string `json:"percent"`
+	Healthy     bool   `json:"healthy"`
 	// HealthState/SyncPercent 三态化（健康/重建中/已降级/故障），健康徽章改用
 	// 这两个字段替代 Healthy 二态渲染的恒「健康」矛盾文案。见 poolHealthState。
 	// Healthy 字段保留不动，与 health_state=="healthy" 恒一致，兼容旧前端引用。

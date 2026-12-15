@@ -12,11 +12,11 @@ func TestAppDirEntry(t *testing.T) {
 	}{
 		{"/var/lib/nas/apps/nas-photos", "nas-photos", true},
 		{"/var/lib/nas/apps/nas-photos.bak-1732-ab12", "nas-photos.bak-1732-ab12", true},
-		{"/var/lib/nas/apps", "", false},                      // 根本身
-		{"/var/lib/nas/apps/", "", false},                     // 空名
-		{"/var/lib/nas/apps/nas-photos/app", "", false},       // 更深路径不匹配
-		{"/var/lib/nas/apps-data/nas-photos", "", false},      // 相邻目录不算
-		{"/etc/systemd/system/nas-app-x.service", "", false},  // 无关路径
+		{"/var/lib/nas/apps", "", false},                     // 根本身
+		{"/var/lib/nas/apps/", "", false},                    // 空名
+		{"/var/lib/nas/apps/nas-photos/app", "", false},      // 更深路径不匹配
+		{"/var/lib/nas/apps-data/nas-photos", "", false},     // 相邻目录不算
+		{"/etc/systemd/system/nas-app-x.service", "", false}, // 无关路径
 		{"", "", false},
 	}
 	for _, c := range cases {

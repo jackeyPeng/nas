@@ -14,10 +14,10 @@ type fakeExecutor struct {
 
 	calls []string
 
-	unitActive map[string]string
-	unitEnabled map[string]string
+	unitActive   map[string]string
+	unitEnabled  map[string]string
 	pkgInstalled map[Component]bool
-	failers    map[string]error
+	failers      map[string]error
 
 	// pgRoles 模拟已 CREATE ROLE 的角色集合（用于 PgCreateDB 的幂等记录）。
 	pgRoles map[string]bool
@@ -34,17 +34,17 @@ type fakeExecutor struct {
 
 func newFakeExecutor() *fakeExecutor {
 	return &fakeExecutor{
-		unitActive:  map[string]string{},
-		unitEnabled: map[string]string{},
+		unitActive:   map[string]string{},
+		unitEnabled:  map[string]string{},
 		pkgInstalled: map[Component]bool{},
-		failers:     map[string]error{},
-		pgRoles:     map[string]bool{},
-		pgPasswords: map[string]string{},
-		mqttUsers:   map[string]string{},
-		mqttAcls:    map[string]string{},
-		pgReady:     true,
-		valkeyUp:    true,
-		mqttActive:  true,
+		failers:      map[string]error{},
+		pgRoles:      map[string]bool{},
+		pgPasswords:  map[string]string{},
+		mqttUsers:    map[string]string{},
+		mqttAcls:     map[string]string{},
+		pgReady:      true,
+		valkeyUp:     true,
+		mqttActive:   true,
 	}
 }
 

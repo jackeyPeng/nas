@@ -75,10 +75,10 @@ func TestHandlePoolCreateMkdirFailureAbortsBeforeMount(t *testing.T) {
 	withFakeValidateBlockDeviceList(t)
 	stub := withStubExec(t, map[string]cmdResponse{
 		"/usr/sbin/pvcreate": {Out: "", Err: nil},
-		"/usr/sbin/vgcreate":  {Out: "", Err: nil},
-		"/usr/sbin/lvcreate":  {Out: "", Err: nil},
-		"mkfs.ext4":           {Out: "", Err: nil},
-		"mkdir":               {Out: "", Err: fmt.Errorf("permission denied")},
+		"/usr/sbin/vgcreate": {Out: "", Err: nil},
+		"/usr/sbin/lvcreate": {Out: "", Err: nil},
+		"mkfs.ext4":          {Out: "", Err: nil},
+		"mkdir":              {Out: "", Err: fmt.Errorf("permission denied")},
 	})
 
 	form := createPoolForm("/dev/sdb", "/data/nas1", "")
@@ -102,11 +102,11 @@ func TestHandlePoolCreateMountFailureAbortsBeforeChown(t *testing.T) {
 	withFakeValidateBlockDeviceList(t)
 	stub := withStubExec(t, map[string]cmdResponse{
 		"/usr/sbin/pvcreate": {Out: "", Err: nil},
-		"/usr/sbin/vgcreate":  {Out: "", Err: nil},
-		"/usr/sbin/lvcreate":  {Out: "", Err: nil},
-		"mkfs.ext4":           {Out: "", Err: nil},
-		"mkdir":               {Out: "", Err: nil},
-		"mount":               {Out: "", Err: fmt.Errorf("wrong fs type")},
+		"/usr/sbin/vgcreate": {Out: "", Err: nil},
+		"/usr/sbin/lvcreate": {Out: "", Err: nil},
+		"mkfs.ext4":          {Out: "", Err: nil},
+		"mkdir":              {Out: "", Err: nil},
+		"mount":              {Out: "", Err: fmt.Errorf("wrong fs type")},
 	})
 
 	form := createPoolForm("/dev/sdb", "/data/nas1", "")
@@ -171,8 +171,8 @@ func TestHandlePoolCreatePrechecksAllDevicesBeforePvcreate(t *testing.T) {
 			}
 			return "", nil
 		}},
-		"pvs": {Out: "", Err: nil},
-		"cat": {Out: "", Err: nil},
+		"pvs":   {Out: "", Err: nil},
+		"cat":   {Out: "", Err: nil},
 		"lsblk": {Out: "/dev/sdb\n", Err: nil},
 	})
 

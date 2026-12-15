@@ -1,10 +1,10 @@
 package common
 
 import (
-	"path/filepath"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -113,7 +113,6 @@ func ApplyHomeACL(homePath, nasUser string) {
 		log.Printf("WARNING: ApplyHomeACL(%s, %s) 失败: %s: %v", homePath, nasUser, out, err)
 	}
 }
-
 
 // isDirWritable 报告当前进程能否在 dir 内创建/删除文件（实测探针,不猜权限位）。
 func isDirWritable(dir string) bool {

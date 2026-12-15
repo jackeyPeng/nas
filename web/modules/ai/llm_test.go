@@ -116,7 +116,7 @@ func TestChatStreamDeltasAndToolCallAggregation(t *testing.T) {
 
 	var deltas []string
 	type toolDelta struct {
-		index          int
+		index            int
 		idD, nameD, argD string
 	}
 	var toolDeltas []toolDelta

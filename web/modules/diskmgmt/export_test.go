@@ -80,10 +80,10 @@ func TestPoolUsageKernelCalculation(t *testing.T) {
 
 func TestParseDfSizeUsedGB(t *testing.T) {
 	cases := []struct {
-		in       string
-		wantT    float64
-		wantU    float64
-		wantOK   bool
+		in     string
+		wantT  float64
+		wantU  float64
+		wantOK bool
 	}{
 		{"  Size Used\n   50G   2G\n", 50, 2, true},
 		{"Size Used\n0G 0G", 0, 0, false},
