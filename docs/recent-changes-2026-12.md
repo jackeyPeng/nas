@@ -70,7 +70,7 @@
 ## 7. 当前风险与待办
 
 1. 生产机仍运行旧版本（缺少应用平台与存储安全修复），升级需单独排期与窗口。
-2. 生产 NAS 上面板二进制为无版本注入的裸构建（`display_version=dev`），不可追溯，需按发版流程重构建。
+2. ~~生产 NAS 上面板二进制为无版本注入的裸构建（`display_version=dev`），不可追溯~~ —— 已于 2026-12-15 重构建并部署为 `v1.5.0-beta.4-dev`（commit `5a31a88`），旧二进制保留为 `nas-panel.bak-20261215` 可回滚；该机原先由 root 手工以 `--version` 参数启动进程（非 systemd），现已改回 `systemctl` 托管。注意：本次构建未注入 `APP_TRUSTED_PUBKEY`（该环境无此配置），应用安装/升级保持 fail-closed。
 3. 存储与共享的真机验收仍缺授权，源码层加固不能替代验收证据。
 4. 风险登记册中 2FA 失败开放、重复 setup、服务接口未校验 HTTP 方法等条目仍是"源码审查发现、未运行复现"。
 5. Provider/Runtime 剩 8 个 Task；Module SDK Phase 2（存量模块迁移）未启动。
