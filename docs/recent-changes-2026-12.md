@@ -75,3 +75,9 @@
 4. 风险登记册中 2FA 失败开放、重复 setup、服务接口未校验 HTTP 方法等条目仍是"源码审查发现、未运行复现"。
 5. Provider/Runtime 剩 8 个 Task；Module SDK Phase 2（存量模块迁移）未启动。
 6. 本文档之外的 KB 同步：TODO、CHANGELOG 与设计文档已随本轮同步，后续变更需按 KB-SYNC 规范继续。
+
+## 8. 发布与官网（2026-12-15）
+
+- `v1.5.0-beta.3` 已补发到发布通道：`get.z1.sale/control/latest-{amd64,arm64}.json` 均为 `v1.5.0-beta.3`，manifest 内 sha256 与上传的裸二进制一致，release tarball 可下载（amd64 6.5MB / arm64 6.0MB），`control/nas-panel.latest` 同步更新。构建在测试机按 tag `v1.5.0-beta.3`（`c41e3ea`）执行，签名用 `OTA_SIGN_KEY`，**未配置 `APP_TRUSTED_PUBKEY`**，因此该版本的托管应用安装/升级仍 fail-closed。
+- 官网内容已对齐并推送（仓库 `nas-website@75466ab`）：面板模块数 14/15 → 21（features 表补 6 行：文件管理/事件中心/任务中心/通知中心/凭证保险箱/健康中心），系统注册表 46 → 41 项，版本历史（下载页 + 关于页，中英）补 `v1.5.0-beta.3` 行并保持最近 5 版，dist 已重建。
+- 未完成：`www.z1.sale` 线上仍是 11-26 的旧构建（新 hash 静态资源 404、首页仍写 14 modules），已确认线上不是从 `www-z1-sale` 桶出（该桶对象已是当日构建）。现有 Cloudflare 凭据对 DNS/Pages/Workers 接口 403，本地也无 wrangler/Pages 配置 —— 线上发布需要能操作 Pages/Workers 的凭据或人工发布入口，属外部阻塞。
