@@ -14,11 +14,6 @@ CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 BOLD='\033[1m'
 
-JSON_MODE=false
-if [[ "${1:-}" == "--json" ]]; then
-    JSON_MODE=true
-fi
-
 # Counters
 PASS=0
 WARN=0
@@ -48,9 +43,8 @@ echo -e "  运行:   $UPTIME"
 section "CPU"
 CPU_MODEL=$(grep "model name" /proc/cpuinfo 2>/dev/null | head -1 | cut -d: -f2 | xargs || echo "Unknown")
 CPU_CORES=$(nproc)
-LOAD=$(cat /proc/loadavg | awk '{print $1, $2, $3}')
-LOAD_1MIN=$(cat /proc/loadavg | awk '{print $1}')
-CPU_USAGE=$(top -bn1 | grep "Cpu(s)" | awk '{print $2}' | cut -d'%' -f1 || echo "?")
+LOAD=$(awk '{print $1, $2, $3}' /proc/loadavg)
+LOAD_1MIN=$(awk '{print $1}' /proc/loadavg)
 echo -e "  型号:   $CPU_MODEL"
 echo -e "  核心:   $CPU_CORES"
 echo -e "  负载:   $LOAD"

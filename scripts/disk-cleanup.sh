@@ -5,7 +5,6 @@
 
 set -euo pipefail
 
-RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 CYAN='\033[0;36m'
@@ -30,8 +29,6 @@ for arg in "$@"; do
             ;;
     esac
 done
-
-TOTAL_FREED=0
 
 section() { echo -e "\n${BOLD}═══ $1 ═══${NC}"; }
 
@@ -83,7 +80,7 @@ if [[ $TMP_COUNT -gt 0 ]]; then
     if [[ "$DRY_RUN" == "false" ]]; then
         find /tmp -type f -mtime +7 -delete 2>/dev/null || true
     fi
-    report "清理 /tmp 中7天前的 $TMP_COUNT 个文件" "$(human_size $TMP_SIZE)"
+    report "清理 /tmp 中7天前的 $TMP_COUNT 个文件" "$(human_size "$TMP_SIZE")"
 else
     echo "  /tmp 无需清理"
 fi
@@ -99,10 +96,10 @@ for mp in /data/nas*; do
                 if [[ $SIZE -gt 0 ]]; then
                     RECYCLE_FOUND=true
                     if [[ "$DRY_RUN" == "false" && "$AGGRESSIVE" == "true" ]]; then
-                        rm -rf "$recycle_dir"/* 2>/dev/null || true
-                        report "清空回收站 $recycle_dir" "$(human_size $SIZE)"
+                        rm -rf "${recycle_dir:?}"/* 2>/dev/null || true
+                        report "清空回收站 $recycle_dir" "$(human_size "$SIZE")"
                     else
-                        report "回收站 $recycle_dir" "$(human_size $SIZE) (需 --aggressive 清理)"
+                        report "回收站 $recycle_dir" "$(human_size "$SIZE") (需 --aggressive 清理)"
                     fi
                 fi
             fi
@@ -121,7 +118,7 @@ if command -v apt-get &>/dev/null; then
         if [[ "$DRY_RUN" == "false" ]]; then
             apt-get clean 2>/dev/null || true
         fi
-        report "清理 APT 缓存" "$(human_size $APT_CACHE)"
+        report "清理 APT 缓存" "$(human_size "$APT_CACHE")"
     else
         echo "  APT 缓存很小，无需清理"
     fi
@@ -132,7 +129,11 @@ if [[ "$AGGRESSIVE" == "true" ]]; then
     section "旧内核"
     if command -v apt-get &>/dev/null; then
         CURRENT_KERNEL=$(uname -r)
-        OLD_KERNELS=$(dpkg -l 'linux-image-*' 2>/dev/null | grep ^ii | awk '{print $2}' | grep -v "$CURRENT_KERNEL" | wc -l || echo 0)
+        # grep -vc 无匹配时输出 "0" 但退出码为 1，`|| echo 0` 会再追加一个 0（值变成
+        # "0\n0"），后面 [[ $OLD_KERNELS -gt 0 ]] 的整数比较会直接报语法错误。
+        # 用 || true 保退出码，再对空值兜底。
+        OLD_KERNELS=$(dpkg -l 'linux-image-*' 2>/dev/null | grep ^ii | awk '{print $2}' | grep -vc "$CURRENT_KERNEL" || true)
+        OLD_KERNELS=${OLD_KERNELS:-0}
         if [[ $OLD_KERNELS -gt 0 ]]; then
             if [[ "$DRY_RUN" == "false" ]]; then
                 apt-get autoremove --purge -y 2>/dev/null || true
@@ -156,7 +157,7 @@ for dir in "${THUMB_DIRS[@]}"; do
         SIZE=$(get_size "$dir")
         THUMB_TOTAL=$((THUMB_TOTAL + SIZE))
         if [[ "$DRY_RUN" == "false" ]]; then
-            rm -rf "$dir"/* 2>/dev/null || true
+            rm -rf "${dir:?}"/* 2>/dev/null || true
         fi
     fi
 done

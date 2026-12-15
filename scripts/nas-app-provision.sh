@@ -200,7 +200,7 @@ case "$SUBCOMMAND" in
         [ $# -eq 1 ] || usage
         NAME="$1"
         check_appname "$NAME"
-        rm -rf "$APPS_BASE/$NAME"
+        rm -rf "${APPS_BASE:?}/$NAME"
         ;;
 
     *)

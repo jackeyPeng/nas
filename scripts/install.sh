@@ -183,7 +183,7 @@ step_begin "获取安装脚本"
 
 if [ -d "$REPO_DIR/.git" ]; then
     echo -n "(更新) "
-    cd "$REPO_DIR" && git pull --ff-only origin master 2>/dev/null || true
+    (cd "$REPO_DIR" && git pull --ff-only origin master >/dev/null 2>&1) || true
 else
     mkdir -p "$(dirname "$REPO_DIR")"
     if ! git clone --depth 1 "$REPO_URL" "$REPO_DIR" 2>/dev/null; then
@@ -308,7 +308,7 @@ fi
 
 # 显示 setup.sh 的关键输出行（E: 前缀行是 apt/dpkg 的真实错误行，补进过滤器
 # 让用户在回显里直接看到失败原因，而不是只看到"[1/10] 安装基础软件包..."）
-grep -E '^\[|✓|✗|⚠|服务状态|部署完成|通过|失败|警告|^E:' "$SETUP_LOG" 2>/dev/null | while read line; do
+grep -E '^\[|✓|✗|⚠|服务状态|部署完成|通过|失败|警告|^E:' "$SETUP_LOG" 2>/dev/null | while read -r line; do
     echo "  $line"
 done
 if [ "$SETUP_OK" != true ]; then

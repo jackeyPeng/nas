@@ -41,7 +41,6 @@ ARCH_LIST="amd64 arm64"
 # R2 配置（从 ~/.hermes/.env 读取）
 R2_ENV="$HOME/.hermes/.env"
 if [ -f "$R2_ENV" ]; then
-    CLOUDFLARE_ID=$(grep '^CLOUDFLARE_ID=' "$R2_ENV" | cut -d'=' -f2- || true)
     CLOUDFLARE_KEY_ID=$(grep '^CLOUDFLARE_KEY_ID=' "$R2_ENV" | cut -d'=' -f2- || true)
     CLOUDFLARE_SECRET=$(grep '^CLOUDFLARE_SECRET=' "$R2_ENV" | cut -d'=' -f2- || true)
     CLOUDFLARE_S3_API=$(grep '^CLOUDFLARE_S3_API=' "$R2_ENV" | cut -d'=' -f2- || true)

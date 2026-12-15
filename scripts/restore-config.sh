@@ -17,9 +17,10 @@ if [ -z "$BACKUP_FILE" ]; then
     BACKUP_DIR="/opt/nas/backups"
     echo "可用备份列表:"
     echo ""
+    # shellcheck disable=SC2012  # 交互列表依赖 ls -lht 的列宽、人类可读大小和时间排序格式。
     ls -lht "${BACKUP_DIR}"/config-*.tar.gz 2>/dev/null | head -10
     echo ""
-    read -p "输入要恢复的备份文件名（如 config-20260710-120000.tar.gz）: " FILENAME
+    read -r -p "输入要恢复的备份文件名（如 config-20260710-120000.tar.gz）: " FILENAME
     BACKUP_FILE="${BACKUP_DIR}/${FILENAME}"
 fi
 
@@ -39,7 +40,7 @@ echo "恢复时间: $(date)"
 echo ""
 
 # 确认
-read -p "⚠️ 此操作将覆盖当前所有 NAS 配置，确定要继续吗？(输入 yes 确认): " confirm
+read -r -p "⚠️ 此操作将覆盖当前所有 NAS 配置，确定要继续吗？(输入 yes 确认): " confirm
 if [ "$confirm" != "yes" ]; then
     echo "已取消"
     exit 0
@@ -84,7 +85,7 @@ echo "[3/7] 恢复系统配置文件..."
 
 if [ -d "$BACKUP_ROOT/etc" ]; then
     cd "$BACKUP_ROOT"
-    find etc -type f | while read file; do
+    find etc -type f | while read -r file; do
         target="/$file"
         target_dir=$(dirname "$target")
         mkdir -p "$target_dir"

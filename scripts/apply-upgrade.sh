@@ -46,7 +46,7 @@ systemctl restart nas-panel
 log "已替换二进制并重启"
 
 # 3. 健康检查（最多 30 秒）
-for i in $(seq 1 15); do
+for _ in $(seq 1 15); do
     sleep 2
     if systemctl is-active --quiet nas-panel && \
        curl -sf --max-time 5 http://localhost:8090/api/version >/dev/null 2>&1; then

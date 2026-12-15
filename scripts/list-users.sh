@@ -81,7 +81,6 @@ for mp in /data/nas*; do
                 PROJ=$(echo "$line" | awk '{print $1}')
                 [[ "$PROJ" == "#0" ]] && continue
                 USED=$(echo "$line" | awk '{print $2}')
-                SOFT=$(echo "$line" | awk '{print $3}')
                 HARD=$(echo "$line" | awk '{print $4}')
                 
                 if [[ "$HARD" != "0" && -n "$HARD" ]]; then

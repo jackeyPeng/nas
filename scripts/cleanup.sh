@@ -47,7 +47,7 @@ echo ""
 if [ "$ASSUME_YES" = true ]; then
     echo "（-y/--yes：跳过交互确认，直接执行）"
 else
-    read -p "确定要继续吗？(输入 yes 确认): " confirm
+    read -r -p "确定要继续吗？(输入 yes 确认): " confirm
     if [ "$confirm" != "yes" ]; then
         echo "已取消"
         exit 0
@@ -155,17 +155,17 @@ done
 # 拆除 LVM：先 LV → VG → PV（旧版本只做 mdadm，遇到 LVM 池会残留）
 if command -v lvremove >/dev/null 2>&1; then
     for lv in $(lvs --noheadings -o lv_name,vg_name 2>/dev/null | awk '{print $2"/"$1}'); do
-        $SUDO lvremove -f "$lv" 2>/dev/null && echo "  删除 LV $lv" || true
+        if $SUDO lvremove -f "$lv" 2>/dev/null; then echo "  删除 LV $lv" || true; fi
     done
 fi
 if command -v vgremove >/dev/null 2>&1; then
     for vg in $(vgs --noheadings -o vg_name 2>/dev/null); do
-        $SUDO vgremove -f "$vg" 2>/dev/null && echo "  删除 VG $vg" || true
+        if $SUDO vgremove -f "$vg" 2>/dev/null; then echo "  删除 VG $vg" || true; fi
     done
 fi
 if command -v pvremove >/dev/null 2>&1; then
     for pv in $(pvs --noheadings -o pv_name 2>/dev/null); do
-        $SUDO pvremove -f "$pv" 2>/dev/null && echo "  删除 PV $pv" || true
+        if $SUDO pvremove -f "$pv" 2>/dev/null; then echo "  删除 PV $pv" || true; fi
     done
 fi
 
@@ -179,7 +179,7 @@ fi
 # wipefs 会 EBUSY 失败并被 2>/dev/null 静默吞掉，残留 linux_raid_member 签名。
 # （48 机实踩：旧顺序把 stop /dev/md* 放在 wipefs 循环之后，导致 sdb/sdc 签名残留）
 for md in /dev/md*; do
-    [ -e "$md" ] && $SUDO mdadm --stop "$md" 2>/dev/null && echo "  ✓ $md 已停止" || true
+    if [ -e "$md" ] && $SUDO mdadm --stop "$md" 2>/dev/null; then echo "  ✓ $md 已停止" || true; fi
 done
 # 清理 mdadm.conf
 $SUDO sed -i '/^ARRAY/d' /etc/mdadm/mdadm.conf 2>/dev/null || true
@@ -198,9 +198,9 @@ echo "  ✓ 磁盘签名清理完成"
 # ==================== [6/8] 卸载软件包 ====================
 echo ""
 echo "[6/8] 卸载软件包..."
-PACKAGES="samba smbclient nfs-kernel-server nfs-common vsftpd rclone fail2ban ufw smartmontools unattended-upgrades apache2-utils"
+PACKAGES=(samba smbclient nfs-kernel-server nfs-common vsftpd rclone fail2ban ufw smartmontools unattended-upgrades apache2-utils)
 # DEBIAN_FRONTEND 环境变量赋值需 `sudo env VAR=val cmd` 透传，见 install.sh 同款注释
-$SUDO env DEBIAN_FRONTEND=noninteractive apt-get purge -y $PACKAGES 2>/dev/null || true
+$SUDO env DEBIAN_FRONTEND=noninteractive apt-get purge -y "${PACKAGES[@]}" 2>/dev/null || true
 $SUDO env DEBIAN_FRONTEND=noninteractive apt-get autoremove -y 2>/dev/null || true
 echo "  ✓ 软件包已卸载"
 

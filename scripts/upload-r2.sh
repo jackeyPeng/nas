@@ -35,12 +35,12 @@ fi
 
 echo "[INFO] Loading credentials from $ENV_FILE"
 set -a
+# shellcheck source=/dev/null
 source "$ENV_FILE"
 set +a
 
 # ── 校验 ──────────────────────────────────────────────────────────
 BUCKET="nas"
-BUCKET_WEB="www-z1-sale"  # get.z1.sale 指向的 bucket
 INSTALL_SH="$SCRIPT_DIR/install.sh"
 
 if [ ! -f "$INSTALL_SH" ]; then

@@ -221,17 +221,19 @@ cd "${BACKUP_DIR}"
 tar czf "${BACKUP_NAME}.tar.gz" "${BACKUP_NAME}"
 rm -rf "${BACKUP_NAME}"
 
+# shellcheck disable=SC2012  # 这里需要 ls -lh 的人类可读大小列，find 不提供等价展示。
 BACKUP_SIZE=$(ls -lh "${TARBALL}" | awk '{print $5}')
 echo "  ✓ 备份已打包: ${TARBALL} (${BACKUP_SIZE})"
 
 # 清理旧备份，保留最近 3 个
-BACKUP_COUNT=$(ls -1 "${BACKUP_DIR}"/config-*.tar.gz 2>/dev/null | wc -l)
+BACKUP_COUNT=$(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'config-*.tar.gz' -printf '.' 2>/dev/null | wc -c)
 if [ "$BACKUP_COUNT" -gt 3 ]; then
     echo ""
     echo "  清理旧备份 (保留最近 3 个)..."
-    ls -1t "${BACKUP_DIR}"/config-*.tar.gz | tail -n +4 | while read old_file; do
+    find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'config-*.tar.gz' -printf '%T@ %p\n' \
+        | sort -nr | tail -n +4 | cut -d' ' -f2- | while read -r old_file; do
         rm -f "$old_file"
-        echo "  删除: $(basename $old_file)"
+        echo "  删除: $(basename "$old_file")"
     done
 fi
 
@@ -241,7 +243,7 @@ echo "备份完成!"
 echo "========================================="
 echo "备份文件: ${TARBALL}"
 echo "备份大小: ${BACKUP_SIZE}"
-echo "现有备份数: $(ls -1 "${BACKUP_DIR}"/config-*.tar.gz 2>/dev/null | wc -l)"
+echo "现有备份数: $(find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'config-*.tar.gz' -printf '.' 2>/dev/null | wc -c)"
 echo ""
 echo "恢复命令: sudo bash /opt/nas/scripts/restore-config.sh ${TARBALL}"
 echo "========================================="

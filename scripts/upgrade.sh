@@ -24,7 +24,7 @@ BACKUP_SCRIPT="/opt/nas/scripts/backup-config.sh"
 DOWNLOAD_BASE="https://get.z1.sale/control"
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'
-BLUE='\033[0;34m'; CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
+BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
 CHECKMARK="✓"; CROSSMARK="✗"
 
 info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
@@ -135,7 +135,7 @@ if curl -fsSL --connect-timeout 15 --max-time 30 -o "$TMP_MANIFEST" "$MANIFEST_U
         # hex→binary 用纯 bash printf（目标机不一定有 xxd）
         hex2bin() {
             local h="$1" i
-            for ((i=0; i<${#h}; i+=2)); do printf "\\x${h:i:2}"; done
+            for ((i=0; i<${#h}; i+=2)); do printf '%b' "\\x${h:i:2}"; done
         }
         { printf "\\x30\\x2a\\x30\\x05\\x06\\x03\\x2b\\x65\\x70\\x03\\x21\\x00"; hex2bin "$OTA_PUBKEY_HEX"; } \
             | openssl pkey -pubin -inform DER -out "$PUB_PEM" 2>/dev/null

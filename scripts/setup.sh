@@ -31,15 +31,12 @@ detect_arch() {
     case "$arch" in
         x86_64|amd64)
             ARCH="amd64"
-            GOARCH="amd64"
             ;;
         aarch64|arm64)
             ARCH="arm64"
-            GOARCH="arm64"
             ;;
         armv7l|armv7|arm)
             ARCH="armv7"
-            GOARCH="arm"
             ;;
         *)
             echo "错误: 不支持的 CPU 架构: $arch"
@@ -618,14 +615,18 @@ if [ "$(rclone_lt_175 "$RCLONE_VERSION")" = "1" ]; then
             fi
             sleep 2
         done
-        if sudo dpkg -i /tmp/rclone-latest.deb >/tmp/rclone-dpkg.log 2>&1; then
+        # SC2024 修复后判据不能取管道末端的 tee 状态（setup.sh 无 pipefail），
+        # 必须显式取 PIPESTATUS[0] = dpkg 的退出码，否则安装失败会被静默吞掉。
+        sudo dpkg -i /tmp/rclone-latest.deb 2>&1 | sudo tee /tmp/rclone-dpkg.log >/dev/null
+        dpkg_rc=${PIPESTATUS[0]}
+        if [ "$dpkg_rc" -eq 0 ]; then
             :
         else
             echo "  ⚠ dpkg 安装 rclone 失败，错误输出："
             tail -5 /tmp/rclone-dpkg.log | sed 's/^/    /'
             # 常见残局：dpkg 中断态，尝试修复一次
             sudo apt-get -f install -y >/dev/null 2>&1 || true
-            sudo dpkg -i /tmp/rclone-latest.deb >/tmp/rclone-dpkg.log 2>&1 || true
+            sudo dpkg -i /tmp/rclone-latest.deb 2>&1 | sudo tee /tmp/rclone-dpkg.log >/dev/null || true
         fi
         RCLONE_NOW=$(rclone version 2>/dev/null | head -1 | grep -oP 'v\K[0-9]+\.[0-9]+' | head -1)
         if [ "$(rclone_lt_175 "$RCLONE_NOW")" = "0" ]; then

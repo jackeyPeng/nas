@@ -15,6 +15,7 @@ fi
 
 # 加载 .env 变量
 set -a
+# shellcheck source=/dev/null
 source "$ENV_FILE"
 set +a
 
@@ -36,10 +37,11 @@ send_alert() {
 
     # 钉钉
     if [ -n "$ALERT_DINGTALK_WEBHOOK" ]; then
-        local timestamp=$(date +%s%3N)
+        local timestamp
+        timestamp=$(date +%s%3N)
         local sign=""
         if [ -n "$ALERT_DINGTALK_SECRET" ]; then
-            sign=$(echo -n "$timestamp\n$ALERT_DINGTALK_SECRET" | openssl dgst -sha256 -hmac "$ALERT_DINGTALK_SECRET" -binary | base64 | tr -d '\n')
+            sign=$(printf '%s\n%s' "$timestamp" "$ALERT_DINGTALK_SECRET" | openssl dgst -sha256 -hmac "$ALERT_DINGTALK_SECRET" -binary | base64 | tr -d '\n')
             sign=$(python3 -c "import urllib.parse; print(urllib.parse.quote('$sign'))" 2>/dev/null || echo "$sign")
         fi
         local url="$ALERT_DINGTALK_WEBHOOK"
@@ -95,12 +97,14 @@ with smtplib.SMTP_SSL(host, port, context=ctx) as s:
 
 should_alert() {
     local key="$1"
-    local now=$(date +%s)
+    local now
+    now=$(date +%s)
     local state_file="$ALERT_STATE"
 
     # 检查上次告警时间
     if [ -f "$state_file" ]; then
-        local last=$(grep "^${key}=" "$state_file" 2>/dev/null | cut -d'=' -f2)
+        local last
+        last=$(grep "^${key}=" "$state_file" 2>/dev/null | cut -d'=' -f2)
         if [ -n "$last" ]; then
             local diff=$((now - last))
             if [ $diff -lt 3600 ]; then
@@ -122,14 +126,17 @@ should_alert() {
 # 1. 磁盘空间
 check_disk() {
     local threshold="${ALERT_DISK_THRESHOLD:-80}"
-    local usage=$(df /data 2>/dev/null | awk 'NR==2{gsub(/%/,""); print $5}')
+    local usage
+    usage=$(df /data 2>/dev/null | awk 'NR==2{gsub(/%/,""); print $5}')
     if [ -z "$usage" ]; then
         usage=$(df / | awk 'NR==2{gsub(/%/,""); print $5}')
     fi
     if [ "$usage" -ge "$threshold" ] 2>/dev/null; then
         if should_alert "disk"; then
-            local total=$(df -h /data 2>/dev/null | awk 'NR==2{print $2}' || df -h / | awk 'NR==2{print $2}')
-            local used=$(df -h /data 2>/dev/null | awk 'NR==2{print $3}' || df -h / | awk 'NR==2{print $3}')
+            local total
+            total=$(df -h /data 2>/dev/null | awk 'NR==2{print $2}' || df -h / | awk 'NR==2{print $2}')
+            local used
+            used=$(df -h /data 2>/dev/null | awk 'NR==2{print $3}' || df -h / | awk 'NR==2{print $3}')
             send_alert "磁盘空间不足" "使用率 ${usage}% (阈值 ${threshold}%)\n已用: ${used} / 总量: ${total}\n路径: /data"
         fi
     fi
@@ -154,8 +161,10 @@ check_services() {
 # 3. 内存
 check_memory() {
     local threshold="${ALERT_MEM_THRESHOLD:-90}"
-    local total=$(awk '/MemTotal/{print $2}' /proc/meminfo)
-    local avail=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
+    local total
+    total=$(awk '/MemTotal/{print $2}' /proc/meminfo)
+    local avail
+    avail=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
     local used_pct=$(( (total - avail) * 100 / total ))
     if [ "$used_pct" -ge "$threshold" ] 2>/dev/null; then
         if should_alert "memory"; then
@@ -167,11 +176,14 @@ check_memory() {
 # 4. CPU 负载
 check_load() {
     local threshold="${ALERT_LOAD_THRESHOLD:-4}"
-    local load1=$(awk '{print $1}' /proc/loadavg)
-    local load_int=$(echo "$load1" | cut -d'.' -f1)
+    local load1
+    load1=$(awk '{print $1}' /proc/loadavg)
+    local load_int
+    load_int=$(echo "$load1" | cut -d'.' -f1)
     if [ "$load_int" -ge "$threshold" ] 2>/dev/null; then
         if should_alert "load"; then
-            local cores=$(nproc)
+            local cores
+            cores=$(nproc)
             send_alert "CPU 负载过高" "1分钟负载: ${load1} (阈值 ${threshold}, CPU核心: ${cores})"
         fi
     fi
@@ -184,9 +196,11 @@ check_smart() {
     fi
     for disk in /dev/sd[a-z]; do
         [ -b "$disk" ] || continue
-        local health=$(sudo smartctl -H "$disk" 2>/dev/null | grep -i "result" | awk -F: '{print $2}' | xargs)
+        local health
+        health=$(sudo smartctl -H "$disk" 2>/dev/null | grep -i "result" | awk -F: '{print $2}' | xargs)
         if [ -n "$health" ] && [ "$health" != "PASSED" ]; then
-            local key="smart_$(basename $disk)"
+            local key
+            key="smart_$(basename "$disk")"
             if should_alert "$key"; then
                 send_alert "磁盘健康异常" "${disk} SMART: ${health}"
             fi
