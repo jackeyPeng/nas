@@ -52,7 +52,8 @@
 - Produces:
   - `NormalizeRequested(g RequestedGrant) RequestedGrant`
   - `GrantDigest(g ApprovedGrant) string` —— 64 位小写 sha256 十六进制
-  - `GrantDiff(previous, next EffectiveGrant) GrantDiff`，`GrantDiff` 结构含 `AddedStorage/RemovedStorage []string`、`DatabaseChanged/CacheChanged/NotificationsChanged bool`、`PortChanged bool`、`Escalated bool`
+  - `GrantDiff(previous, next EffectiveGrant) GrantDiffResult`，`GrantDiffResult` 结构含 `AddedStorage/RemovedStorage []string`、`DatabaseChanged/CacheChanged/NotificationsChanged bool`、`PortChanged bool`、`Escalated bool`
+  - 注意：结构体不能与函数同名（Go 同包标识符冲突），因此结构体命名为 `GrantDiffResult`，函数仍叫 `GrantDiff`——这是实现时修正的地方，见本文件末尾「实现记录」。
 - 语义：归一化 = `path.Clean` 去掉尾斜杠、丢弃空串、去重、升序；`Digest` 只取"申请面"（RequestedGrant）的规范 JSON 做 sha256，因此同一份申请无论顺序如何都得到同一摘要；`GrantDiff.Escalated` 在"新增存储/新增发布主题/数据库从空变有/端口改变"任一成立时为 true（升级时用于重新征求授权）。
 
 - [ ] **Step 1: 写失败测试**
@@ -198,7 +199,7 @@ func GrantDigest(g ApprovedGrant) string {
 	return hex.EncodeToString(sum[:])
 }
 
-type GrantDiff struct {
+type GrantDiffResult struct {
 	AddedStorage         []string
 	RemovedStorage       []string
 	DatabaseChanged      bool
@@ -208,8 +209,8 @@ type GrantDiff struct {
 	Escalated            bool
 }
 
-func GrantDiff(previous, next EffectiveGrant) GrantDiff {
-	d := GrantDiff{
+func GrantDiff(previous, next EffectiveGrant) GrantDiffResult {
+	d := GrantDiffResult{
 		AddedStorage:         diffPaths(next.Storage, previous.Storage),
 		RemovedStorage:       diffPaths(previous.Storage, next.Storage),
 		DatabaseChanged:      previous.Database != next.Database,
@@ -597,3 +598,16 @@ git commit -m "feat(apps-platform): Orchestrator 状态机与 app_operations 持
 - 本计划的编码一律派给 opencode（`opencode run "<Task N 全文>"`，工作目录 `/home/jacky/soft/nas`），我只做派发、复核 diff、在测试机跑门禁、提交。
 - 每个 Task 一次派发 + 一次复核；Task 4 与 Task 5 有依赖（5 用 4 的 `GrantDigest`），必须串行。
 - 若 Task 5 的 `Execute` 在真实 Runtime 接入后发现状态序列需要调整（例如要先 `prepared` 才 `permission_pending`），改 `ValidateOperationTransition` 前先补一个失败的转换测试。
+
+## 实现记录
+
+### Task 4（2026-12-15 完成）
+
+- 交付：`web/modules/apps/platform/grant.go`（130 行）+ `grant_test.go`（52 行），由 opencode 执行、人工复核 diff、测试机验证。
+- 偏离计划一处（已回写本文档）：`type GrantDiff` 与 `func GrantDiff` 同包同名，Go 不允许 —— 结构体改名 `GrantDiffResult`，函数与字段语义不变。计划原文的这处冲突由执行方发现并说明理由，人工确认采纳。
+- 验证（测试机 10.216.10.57，仓库 `~/nas-src`，go1.27.5）：
+  - `go vet ./modules/apps/platform` → 通过
+  - `go test ./modules/apps/platform -count=1` → `ok nas-panel/modules/apps/platform 0.012s`（含既有 schema/types/registry 用例）
+  - `go test ./modules/apps/platform -run 'TestNormalizeRequested|TestGrantDigest|TestGrantDiff' -v` → 三条全部 PASS
+- 开发机只做 `go build ./... / go vet ./... / gofmt -l`（均由 opencode 执行，输出见 `docs/opencode/2026-12-15-grant-task4/TASK-REPORT.md`）。
+- 下一任务：Task 5（Orchestrator），依赖 `GrantDigest`，可直接开工。
