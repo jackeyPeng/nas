@@ -6,14 +6,34 @@ import (
 	"testing"
 )
 
-func setupFakePool(t *testing.T) string {
+// setupFakePoolNoHome 建一个只有共享目录、没有任何用户 home 的池根。
+// home 一律由用例自己用 mkdirHome 显式创建——测试进程的用户名可能是 fm/alice/
+// 任何真实账号，夹具若抢先建了同名目录，会让"home 不存在"类用例在有些机器上
+// 静默变成另一条分支（已实测：开发机绿、测试机红）。
+func setupFakePoolNoHome(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	os.MkdirAll(filepath.Join(root, "public", "photos"), 0755)
-	os.MkdirAll(filepath.Join(root, "fm"), 0700)
 	os.Symlink("/etc", filepath.Join(root, "public", "evil")) // 指向池外
 	poolRootOverride = root
 	t.Cleanup(func() { poolRootOverride = "" })
+	return root
+}
+
+// mkdirHome 在池根下显式建一个用户 home 目录并返回其路径。
+func mkdirHome(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatalf("建 home %s 失败: %v", dir, err)
+	}
+	return dir
+}
+
+func setupFakePool(t *testing.T) string {
+	t.Helper()
+	root := setupFakePoolNoHome(t)
+	mkdirHome(t, root, "fm")
 	return root
 }
 

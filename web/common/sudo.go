@@ -100,6 +100,20 @@ func ExecFirstLine(name string, args ...string) string {
 	return ""
 }
 
+// NasHomeACLScriptDefault 是生产环境 ACL 脚本的绝对路径（防回归测试锁定）。
+const NasHomeACLScriptDefault = "/opt/nas/scripts/nas-home-acl.sh"
+
+// nasHomeACLScriptPath 是实际调用路径。测试用 SetHomeACLScriptForTest 覆盖，
+// 避免在开发机/测试机上误跑真实 ACL 脚本（真机上该脚本存在且会经 sudo 生效）。
+var nasHomeACLScriptPath = NasHomeACLScriptDefault
+
+// SetHomeACLScriptForTest 仅供测试使用：临时覆盖 ACL 脚本路径，返回恢复函数。
+func SetHomeACLScriptForTest(p string) (restore func()) {
+	old := nasHomeACLScriptPath
+	nasHomeACLScriptPath = p
+	return func() { nasHomeACLScriptPath = old }
+}
+
 // ApplyHomeACL 调用 /opt/nas/scripts/nas-home-acl.sh 给用户 home 目录挂管理员
 // POSIX ACL（S1-R3c：面板降权为 NAS_USER 运行后，其他用户的 0700 home 对面板
 // 进程天然不可读，管理员文件管理器浏览/预览/du 统计全部 EACCES——这是 fm 面板
@@ -108,7 +122,7 @@ func ExecFirstLine(name string, args ...string) string {
 // 因为 ACL 这层"管理员便利层"失败而中止，用户本身已经能通过 SMB 正常访问
 // 自己的 home。
 func ApplyHomeACL(homePath, nasUser string) {
-	out, err := SudoExec("/opt/nas/scripts/nas-home-acl.sh", homePath, nasUser)
+	out, err := SudoExec(nasHomeACLScriptPath, homePath, nasUser)
 	if err != nil {
 		log.Printf("WARNING: ApplyHomeACL(%s, %s) 失败: %s: %v", homePath, nasUser, out, err)
 	}

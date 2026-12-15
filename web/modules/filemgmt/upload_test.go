@@ -626,13 +626,21 @@ func TestHandleUploadPermsWithPublicFolderMeta(t *testing.T) {
 	gotUID, gotGID := int(stat.Uid), int(stat.Gid)
 
 	if os.Geteuid() != 0 {
-		// 非 root:alignNewFilePerms 的 os.Chown 不会被调用到能生效的程度——实际是
-		// lookupUID/lookupGID 大概率查不到生产账号(fm/nasusers 在开发机不存在),
-		// chown 被跳过,文件 uid/gid 仍为创建者(当前测试进程)本身。
-		wantUID, wantGID := os.Geteuid(), os.Getegid()
-		if gotUID != wantUID || gotGID != wantGID {
-			t.Fatalf("非 root 环境 chown 应被跳过,文件 uid/gid 应仍为运行者 (%d,%d), got (%d,%d)",
-				wantUID, wantGID, gotUID, gotGID)
+		// 非 root：uid 不可能是别的用户（chown 到他人 EPERM），保持运行者。
+		// gid 有两种正确结果，取决于宿主是否存在可解析的共享组：进程主组，
+		// 或代码解析到并能 chgrp 成功的组（如 nasusers，运行者属于该组时
+		// chgrp 合法）。写死 1000 会让测试机（nasusers gid=1001）误报。
+		if gotUID != os.Geteuid() {
+			t.Fatalf("非 root 环境 uid 应保持运行者 %d, got %d", os.Geteuid(), gotUID)
+		}
+		allowed := map[int]bool{os.Getegid(): true}
+		if g, gerr := user.LookupGroup("nasusers"); gerr == nil {
+			if gid, perr := strconv.Atoi(g.Gid); perr == nil {
+				allowed[gid] = true
+			}
+		}
+		if !allowed[gotGID] {
+			t.Fatalf("非 root 环境 gid 应为运行者主组 %d 或可解析的共享组, got %d", os.Getegid(), gotGID)
 		}
 		return
 	}

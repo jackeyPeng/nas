@@ -3,6 +3,7 @@ package backup
 import (
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,12 @@ import (
 func TestHandleBackupDataFailureEmitsEvent(t *testing.T) {
 	common.InitEventBusForTest(t.TempDir())
 	t.Cleanup(common.CloseEventBusForTest)
+
+	// 显式把脚本路径指到不存在的文件：已部署机器上 /opt/nas/scripts/backup-data.sh
+	// 真实存在，依赖"脚本不存在"会让本用例在测试机上去真备份 /data/nas1（已实测）。
+	origScript := backupDataScriptPath
+	backupDataScriptPath = filepath.Join(t.TempDir(), "absent-backup-data.sh")
+	t.Cleanup(func() { backupDataScriptPath = origScript })
 
 	// 白名单前缀改指向临时目录：测试环境里 /mnt、/data 对普通用户不可写，
 	// validateBackupTarget 的 MkdirAll 会先于脚本执行失败，掩盖本测试要

@@ -273,6 +273,14 @@ func handleBackupDelete(w http.ResponseWriter, r *http.Request) {
 	common.JSONResponse(w, map[string]interface{}{"message": "备份已删除"})
 }
 
+// backupDataScriptPathDefault 是生产环境的备份脚本绝对路径（防回归测试锁定）。
+const backupDataScriptPathDefault = "/opt/nas/scripts/backup-data.sh"
+
+// backupDataScriptPath 是实际调用路径。测试可覆盖它，避免在无脚本的机器上
+// 依赖"脚本不存在"或反之在已部署机器上真跑备份脚本。默认值必须与
+// backupDataScriptPathDefault 一致。
+var backupDataScriptPath = backupDataScriptPathDefault
+
 // handleBackupData runs a data backup (rsync via backup-data.sh) to the given target
 func handleBackupData(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -285,7 +293,7 @@ func handleBackupData(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid backup target"}`, http.StatusBadRequest)
 		return
 	}
-	out, err := common.SudoExec("/opt/nas/scripts/backup-data.sh", target)
+	out, err := common.SudoExec(backupDataScriptPath, target)
 	if err != nil {
 		common.LogAuditRequest(r, "BACKUP", "数据备份", "target="+target, "failed")
 		common.EmitEvent("backup", common.EventError, "backup.data_failed",

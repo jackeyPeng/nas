@@ -707,7 +707,9 @@ func TestHandleFixHomePermsUnknownUserRejected(t *testing.T) {
 }
 
 func TestHandleFixHomePermsNoHomeDirRejected(t *testing.T) {
-	root := setupFakePool(t)
+	// 用不带任何 home 的池根夹具：当前用户名在测试机上是 fm，若夹具预建了同
+	// 名 home，"home 不存在"的前提就消失了（已实测：开发机绿、测试机 200）。
+	root := setupFakePoolNoHome(t)
 	username, err := lookupCurrentUsername()
 	if err != nil {
 		t.Skipf("无法解析当前用户名: %v", err)
@@ -752,7 +754,8 @@ func TestHandleFixHomePermsRejectsGet(t *testing.T) {
 // Task 14 复审 Minor-1 回归:home 位置是符号链接时必须 400 拒绝(Lstat 不跟随),
 // 否则递归 chmod/chown 会作用到池外目标。
 func TestHandleFixHomePermsSymlinkHomeRejected(t *testing.T) {
-	root := setupFakePool(t)
+	// 同 NoHomeDir 用例：池根必须没有预建的同名 home，否则建符号链接时报 file exists。
+	root := setupFakePoolNoHome(t)
 	currentUser, err := lookupCurrentUsername()
 	if err != nil {
 		t.Skipf("无法解析当前用户名: %v", err)
