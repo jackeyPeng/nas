@@ -325,10 +325,13 @@ func TestParseMdMemberDisks(t *testing.T) {
 }
 
 // TestHandlePoolDeleteRejectsUnmatchedLivePool 验证 consensus P0-A1 的服务端
-// 重解析闸门：测试环境没有真实 mdadm/lvm，buildStorageOverview() 的实时池列表
-// 必然为空，任何表单提交的 (pool_type, pool_device) 都无法匹配到实时池，
+// 重解析闸门：表单提交的 (pool_type, pool_device) 匹配不到任何实时池时，
 // handlePoolDelete 必须在任何破坏性命令之前以 409 拒绝，不能走到 switch 分支。
+//
+// 用 withNoLivePool 注入"查不到池"，不再依赖"这台机器恰好没有真实 LVM/RAID 池"
+// —— .48 上有真实 /dev/vg_nas，旧写法会让闸门放行、走破坏性分支返回 500。
 func TestHandlePoolDeleteRejectsUnmatchedLivePool(t *testing.T) {
+	withNoLivePool(t)
 	form := url.Values{
 		"pool_type":    {"lvm"},
 		"pool_device":  {"/dev/vg_nas"},
@@ -389,6 +392,17 @@ func TestHandlePoolDeleteRejectsConfirmNameMismatch(t *testing.T) {
 // buildStorageOverview() 的真实 df/lsblk/mdadm 探测链，让 handlePoolDelete
 // 的服务端重解析闸门（consensus P0-A1）直接放行到 switch 分支。t.Cleanup
 // 还原原始值（默认实现，行为与生产一致）。
+// withNoLivePool 把 findLivePoolFn 固定为"查不到池"，让服务端重解析闸门在
+// 任何宿主机上都走拒绝分支——不依赖机器上是否存在真实 LVM/RAID 池。
+func withNoLivePool(t *testing.T) {
+	t.Helper()
+	orig := findLivePoolFn
+	findLivePoolFn = func(poolType, poolDevice string) (PoolSummary, bool) {
+		return PoolSummary{}, false
+	}
+	t.Cleanup(func() { findLivePoolFn = orig })
+}
+
 func withFakeLivePool(t *testing.T, pool PoolSummary) {
 	t.Helper()
 	orig := findLivePoolFn
