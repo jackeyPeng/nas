@@ -1,4 +1,4 @@
-.PHONY: build build-all test lint lint-all shellcheck fmt fmt-all clean dev install release help
+.PHONY: build build-all test lint lint-all shellcheck check-shell check-format verify-local fmt fmt-all clean dev install release help
 
 # 项目变量
 APP_NAME    := nas-panel
@@ -28,7 +28,10 @@ help:
 	@echo "  dev         本地开发运行"
 	@echo "  test        运行测试"
 	@echo "  lint        Go 代码检查 (golangci-lint)"
-	@echo "  lint-all    Go + Shell 全面检查 (golangci-lint + shellcheck)"
+	@echo "  lint-all    Go + Shell 全面检查 (golangci-lint + shellcheck，严格)"
+	@echo "  check-format gofmt 差异检查 (只读，不修改文件)"
+	@echo "  check-shell  Shell 脚本检查 (严格要求 shellcheck 已安装)"
+	@echo "  verify-local 本地基线门禁一键执行 (test+vet+build+架构边界+i18n+apt依赖)"
 	@echo "  fmt         Go 格式化 (gofmt)"
 	@echo "  fmt-all     Go + Shell + 前端全面格式化"
 	@echo "  clean       清理构建产物"
@@ -75,6 +78,19 @@ fmt:
 	@echo "格式化 Go 代码..."
 	cd $(SRC_DIR) && $(GO) fmt ./...
 
+## check-format: gofmt 差异检查（只读，不修改文件；非零退出表示存在未格式化文件）
+check-format:
+	@echo "检查 Go 格式化差异 (gofmt -l)..."
+	@unformatted="$$(cd $(SRC_DIR) && gofmt -l .)"; \
+	if [ -n "$$unformatted" ]; then \
+		echo "以下文件未通过 gofmt 格式化检查："; \
+		echo "$$unformatted"; \
+		echo "请运行 'make fmt' 后重新提交，本检查不会自动修改文件。"; \
+		exit 1; \
+	else \
+		echo "  ✓ gofmt 无差异"; \
+	fi
+
 ## fmt-all: 全面格式化 (Go + Shell + 前端)
 fmt-all: fmt
 	@echo "格式化 Shell 脚本 (shfmt)..."
@@ -94,27 +110,44 @@ lint:
 		cd $(SRC_DIR) && $(GO) vet ./... ; \
 	fi
 
-## lint-all: Go + Shell 全面检查
-lint-all: lint
-	@echo "Shell 脚本检查 (shellcheck)..."
-	@if command -v shellcheck > /dev/null 2>&1; then \
-		shellcheck scripts/*.sh; \
-		echo "  ✓ Shell 检查通过"; \
-	else \
-		echo "  shellcheck 未安装，跳过 (apt-get install shellcheck)"; \
-	fi
+## lint-all: Go + Shell 全面检查（严格：shellcheck 缺失视为失败，不静默跳过）
+lint-all: lint check-shell
 	@echo "apt 依赖静态断言检查 (attr/acl)..."
 	@python3 scripts/check-apt-deps.py
 
-## shellcheck: 仅检查 Shell 脚本
-shellcheck:
-	@echo "Shell 脚本检查..."
-	@if command -v shellcheck > /dev/null 2>&1; then \
-		shellcheck scripts/*.sh; \
-		echo "  ✓ Shell 检查通过"; \
-	else \
-		echo "  shellcheck 未安装，跳过 (apt-get install shellcheck)"; \
+## shellcheck: 仅检查 Shell 脚本（兼容旧目标名，等价于 check-shell）
+shellcheck: check-shell
+
+## check-shell: 严格要求 shellcheck 已安装，未安装直接失败（不静默跳过）
+check-shell:
+	@echo "Shell 脚本检查 (shellcheck)..."
+	@if ! command -v shellcheck > /dev/null 2>&1; then \
+		echo "错误: shellcheck 未安装，无法执行 Shell 脚本检查 (apt-get install shellcheck)"; \
+		echo "本目标不允许在缺少 shellcheck 时静默跳过，请安装后重试。"; \
+		exit 1; \
 	fi
+	shellcheck scripts/*.sh
+	@echo "  ✓ Shell 检查通过"
+
+## verify-local: 本地基线门禁一键执行（严格，任一步非零退出即中止）
+## 对应 docs/engineering/TEST-GATES.md §1 的本地基线门禁清单。
+## 只证明"编译通过、单元测试通过、依赖边界没被破坏"，不能替代 Debian 13 真机/
+## Chrome/协议客户端/故障注入验证（见 docs/engineering/QUALITY-GATES-OPERATIONS.md）。
+verify-local:
+	@echo "===== [1/6] go test ./... ====="
+	cd $(SRC_DIR) && $(GO) test ./... -count=1
+	@echo "===== [2/6] go vet ./... ====="
+	cd $(SRC_DIR) && $(GO) vet ./...
+	@echo "===== [3/6] go build ./... ====="
+	cd $(SRC_DIR) && $(GO) build ./...
+	@echo "===== [4/6] 架构边界测试 (TestArchBoundaries) ====="
+	cd $(SRC_DIR) && $(GO) test . -run ^TestArchBoundaries$$ -count=1
+	@echo "===== [5/6] i18n 语言包一致性检查 ====="
+	python3 scripts/check-i18n.py
+	@echo "===== [6/6] apt 依赖静态断言检查 (attr/acl) ====="
+	python3 scripts/check-apt-deps.py
+	@echo ""
+	@echo "verify-local 全部通过。"
 
 ## clean: 清理构建产物
 clean:
