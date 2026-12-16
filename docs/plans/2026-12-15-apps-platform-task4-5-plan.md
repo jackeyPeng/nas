@@ -985,3 +985,19 @@ func sha256Hex(b []byte) string {
 2. 测试机 `go test ./modules/apps ./modules/apps/platform -count=1` 全绿；新增 13 组用例 PASS；`go test . -run TestArchBoundaries` 通过。
 3. 方案 A 六条约束逐条落到代码（handle 表为实例字段、Start 入口消费、缺 handle 报错不 panic、其余方法不依赖 handle、错误只出裸 code、并发无竞态）。
 4. 发布红线 grep 为空。
+
+
+### 6b 实现记录（2026-12-16）
+
+- 交付：`web/modules/apps/native_systemd_runtime.go`（488 行）+ `native_systemd_runtime_test.go`（769 行，13 组用例），opencode 执行、parent 逐行复核 + 测试机验证；既有生产/测试文件与 `platform` 包零改动，`go.mod`/`go.sum` 未动。
+- 方案 A 落点：handle 表为 `NativeSystemdRuntime` 实例字段（`mu sync.Mutex` + `handles map[string]*nativePreparedPayload`，key 为 `crypto/rand` 8 字节 hex 的 `RuntimeID`）；`Start` 入口 `takeHandle` 锁内取出并删除（成功/失败都不残留）；其余方法 `dropHandle` best-effort；缺 handle → `prepare_failed`；`Stop`/`Restart`/`Remove`/`Health` 只用 `nativeSystemdTarget(prepared.App)` 推导；对外错误全部经 `prepareFailed()` 归一化为裸 code。
+- 与计划的四处实现说明（均不改语义）：
+  1. `Prepare` 开头即检查 `load`/`unpack`/`newSecret`/`secretFor` 非 nil（`secretFor` 在 Prepare 不直接使用，前置校验是为了让「构造传 nil → Prepare 返回 prepare_failed 不 panic」成立）。
+  2. `Upgrade` 失败回滚固定执行 `StopUnit → RemoveAll(programDir) → Rename(backupDir, programDir) → RestartUnit` 四步（既有 `upgradeApp` 在 Rename 回滚失败时会跳过 RestartUnit）；回滚成败都返回 `prepare_failed`。
+  3. `Upgrade` 成功后 `RemoveAll(backupDir)` 忽略错误，沿用既有 `upgradeApp` 写法。
+  4. `Health` 探测失败返回 `HealthResult{Healthy: false, Message: "unhealthy"}`（不返回 error、不携带底层错误文本）。
+- 验证：
+  - 开发机（opencode）：`cd web && GOSUMDB=off go build ./...` / `go vet ./...` / `gofmt -l modules/apps` 全部无输出 exit 0（输出见 `docs/opencode/2026-12-16-native-systemd-6b/TASK-REPORT.md`）。
+  - 测试机 10.216.10.57（`~/nas-src`，go1.27.5）：`go vet ./modules/apps` → 0；`go test ./modules/apps ./modules/apps/platform -count=1` 全绿；`go test ./modules/apps -run TestNativeSystemdRuntime -v` → 13 组用例全 PASS；`go test . -run TestArchBoundaries` → ok；全量 `go test ./... -count=1` → 27 个包 ok、0 FAIL（与 6a 基线一致）。
+  - `-race` 未跑：本机 `CGO_ENABLED=0`，`go test -race` 报 requires cgo；并发用例 `TestNativeSystemdRuntimeConcurrentPrepareStart`（8 goroutine）在普通模式下通过。
+- 下一任务：6c（`InitApps` 注册 provider/runtime + `Allow(managed-package, native-systemd)`），纯接线、无行为变更。
