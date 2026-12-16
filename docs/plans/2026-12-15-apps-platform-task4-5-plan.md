@@ -888,3 +888,100 @@ func sha256Hex(b []byte) string {
   - opencode 侧：`go build ./...` / `go vet ./...` / `gofmt -l web/modules/apps` 全部干净（输出见 `docs/opencode/2026-12-15-managed-package-6a/TASK-REPORT.md`）
   - 测试机 10.216.10.57：`go vet ./modules/apps` → 0；三条新用例 `TestManagedPackageProviderResolveMapsManifest` / `…RejectsUntrustedSignature` / `…FailsWhenSourceMissing` 全部 PASS；`go test ./modules/apps -count=1` → 0 失败；`go test . -run TestArchBoundaries` → `ok nas-panel 0.018s`
   - 尚未跑全仓 `go test ./...`（对比基线 27/0）：留给 6c 接线后一并做，6a 只新增文件不影响其它包
+
+
+## Task 6b: native-systemd Runtime 适配器（2026-12-16 追加）
+
+**Files:**
+- Create: `web/modules/apps/native_systemd_runtime.go`
+- Test: `web/modules/apps/native_systemd_runtime_test.go`
+- 不改动任何既有生产/测试文件；`platform` 包零改动。
+
+**Payload 传递决策：采用方案 A（Runtime 内部维护 Prepare→Start 同进程 handle 表）**
+
+- `PreparedRuntime` 保持纯领域值（仅 `App` + `RuntimeID`），不给它加 `PayloadRef`；`platform` 的 `types.go`/接口测试不做任何修改。理由：payload（解包后的 `AppPackage`、渲染所需秘密、端口/unit 等）属于 runtime 实现细节，塞进领域类型会把平台契约绑死在执行器形态上；而且「opaque 字段 + runtime 侧表」与方案 A 是同一份隐藏状态，只是多了一次契约变更和全量 fakeRuntime 重验。
+- 约束（实现必须遵守，违反 = 返工）：
+  1. handle 表是 `NativeSystemdRuntime` 的实例字段（`sync.Mutex` + `map[string]*nativePreparedPayload`），key 用 `Prepare` 生成的 `RuntimeID`；禁包级全局变量。
+  2. `Start` 在入口处一次性取走并删除 handle（等价于成功/失败都 `defer delete`），Prepare 后被放弃或 Start 失败都不留残留；`Upgrade`/`Stop`/`Restart`/`Remove`/`Health` 对 `prepared.RuntimeID` 做 best-effort 取走删除（不存在不报错）。
+  3. `Start` 拿不到 handle → `platform.NewError(platform.ErrorCodePrepareFailed, err)`，不得 panic、不得退化为重新解包；覆盖进程重启或跨实例 prepare/start。
+  4. `Stop`/`Restart`/`Remove`/`Health` 不得依赖 handle，全部从 `prepared.App` 推导（id、unit、port、healthz）。
+  5. handle 内 payload 未导出，不进日志、不入库、不进任何错误文本；返回给平台的全部错误必须是 `platform.NewError(platform.ErrorCodePrepareFailed, err)`（`Error()` 只给裸 code，不泄漏路径/凭据/底层消息）。
+  6. 并发 `Prepare→Start` 无竞态（表访问全部持锁）。
+
+**Interfaces:**
+- Consumes: `platform.Runtime`/`PreparedRuntime`/`AuthorizedApplication`/`ApplicationSpec`/`EffectiveGrant`/`OperationResult`/`UpgradeResult`/`HealthResult`/`RemoveOptions`/`NewError`/`ErrorCodePrepareFailed`/`ErrPrepareFailed`/`RuntimeNativeSystemd`/`StateHealthy`/`StateStopped`/`StateRemoved`；`apps.Executor`、`appUnitName`、`appSystemUser`、`appProgramDir`、`appDataDir`、`systemdUnitPath`、`buildAppUnit`、`writeAppFiles`、`markExecutables`、`waitHealthz`、`UnpackAppPackage`、`sha256Hex`、`generateAppSecret`、`provisionBaseServices`、`deprovisionBaseServices`、`upgradeHealthzTimeout`、`randomSuffix`、`common.SudoExec`
+- Produces:
+  - `type NativeSystemdRuntime struct{ ... }`
+  - `func NewNativeSystemdRuntime(exec Executor, load func(reference string) ([]byte, error), secretFor func(id string) (string, error)) *NativeSystemdRuntime`
+    - 注入缺省/可替换字段（同包测试可改字段）：`unpack`（默认 `UnpackAppPackage`）、`newSecret`（默认 `generateAppSecret`）、`baseEnv`（默认 `provisionBaseServices`）、`deprovisionBase`（默认 `deprovisionBaseServices`）、`mkdirStorage`（默认 `common.SudoExec("mkdir","-p",path)`）、`healthTimeout`（默认 30s）、`upgradeHealthzTimeout`（默认包变量 `upgradeHealthzTimeout`）、`handles`。
+    - `load`/`secretFor` 传 nil 不得 panic：使用时返回 `PlatformError`（`prepare_failed`）。
+  - `func (r *NativeSystemdRuntime) Kind() platform.RuntimeKind` → `platform.RuntimeNativeSystemd`
+  - 接口 7 方法：`Prepare` / `Start` / `Stop` / `Restart` / `Upgrade` / `Remove` / `Health`
+
+**语义（逐条实现）：**
+
+- 目标推导 helper `nativeSystemdTarget(app platform.AuthorizedApplication) (id, unit string, port int, healthz string, err error)`：
+  - `id = app.Spec.ID` 非空；
+  - `unit = app.Grant.UnitName`，空则 `appUnitName(id)`；非空且 ≠ `appUnitName(id)` → 错误；
+  - `port = app.Grant.Port`，0 则 `app.Spec.RequestedPort`；必须 1..65535；
+  - `healthz = app.Spec.Healthz` 非空。
+- `Prepare(ctx, app)`：只做校验与内存登记，**零 Executor 调用、零文件系统写入、零 base 申领**：
+  1. `nativeSystemdTarget(app)`；
+  2. `tarball, err := r.load(app.Spec.SourceReference)`（load 为 nil → 错误）；
+  3. `app.Spec.SourceDigest != ""` 时必须等于 `sha256Hex(tarball)`（防 Resolve→Prepare 之间暂存包被替换）；
+  4. `pkg, err := r.unpack(tarball)`；
+  5. 身份复核：`pkg.Manifest != nil && pkg.Manifest.ID == app.Spec.ID && pkg.Manifest.Version == app.Spec.Version`；
+  6. `secret, err := r.newSecret()`；
+  7. `RuntimeID` 用 `crypto/rand` 8 字节 hex（新 helper `newNativeRuntimeID()`，不依赖 `platform.randomID`）；
+  8. 锁内登记 `handles[RuntimeID]`（payload：id/unit/port/healthz/username/programDir/dataDir/secret/pkg）；
+  9. 返回 `platform.PreparedRuntime{App: app, RuntimeID: RuntimeID}`。
+  - Runtime 不重复验签（签名在 `ManagedPackageProvider.Resolve` 内完成）；摘要 + 身份复核是防替换的补充。
+- `Start(ctx, prepared)`：入口 `takeHandle(prepared.RuntimeID)`（锁内取出并删除）；缺失 → `prepare_failed`。随后按 `provisionApp` 的既有顺序执行（只用 payload，不重新从 `prepared.App` 推导）：
+  1. `exec.AddAppUser(username)`（失败时 `exec.LookupUser(username)` 确认是否已存在，查不到才失败）；`exec.LookupUser(username)`；
+  2. `exec.ProvisionAppDirs(id)`；`writeAppFiles(exec, programDir, pkg.Files)`；
+  3. storage 逐条：`r.mkdirStorage(p)` → `exec.ChownApp(id, p)`；
+  4. `extraEnv, err := r.baseEnv(id, pkg.Manifest.Permissions)`；
+  5. `readWritePaths = [programDir, dataDir] + storage`；`unitContent := buildAppUnit(string(pkg.Files["unit.tpl"]), port, dataDir, secret, username, readWritePaths, extraEnv)`；
+  6. `exec.WriteUnitFile(unit, unitContent)`；`markExecutables(programDir, unitContent)`；
+  7. `exec.DaemonReload()`；`exec.EnableUnit(unit)`；`exec.StartUnit(unit)`；
+  8. `waitHealthz(exec, port, healthz, r.healthTimeout)`；
+  9. 返回 `platform.OperationResult{State: platform.StateHealthy}`。
+- `Stop`：`nativeSystemdTarget` → `exec.StopUnit(unit)` → `{State: StateStopped}`。
+- `Restart`：`nativeSystemdTarget` → `exec.RestartUnit(unit)` → `{State: StateHealthy}`。
+- `Health`：`nativeSystemdTarget` → `exec.CheckHealthz(port, healthz)`；通过 `HealthResult{Healthy: true}`，否则 `HealthResult{Healthy: false, Message: "unhealthy"}`（Message 不含底层错误文本）。
+- `Remove(ctx, prepared, opts)`：`nativeSystemdTarget`；best-effort 忽略错误：`StopUnit`、`DisableUnit`、`RemoveAll(systemdUnitPath(unit))`、`DaemonReload`；随后必须传播错误：`RemoveAppDirs(id, opts.KeepData)`、`DelAppUser(appSystemUser(id))`；`!opts.KeepData` 时调 `r.deprovisionBase(id)` 并忽略其返回错误（与现有 handler 的 log-and-continue 一致）；永不删除 manifest 声明的 storage 路径；返回 `{State: StateRemoved}`。
+- `Upgrade(ctx, current, next)`：`nativeSystemdTarget(current.App)` 取 id/unit/port；`r.loadVerifiedPackage(next.Spec)` 复用 Prepare 第 2–5 步（load→摘要→unpack→身份复核）；`secret, err := r.secretFor(id)`（nil → 错误）；镜像 `upgradeApp`：
+  1. `backupDir = programDir + ".bak-<unix>-<randomSuffix()>"`；`exec.Rename(programDir, backupDir)`；
+  2. `exec.ProvisionAppDirs(id)`；`writeAppFiles(exec, programDir, nextPkg.Files)`；`exec.LookupUser(username)`；
+  3. storage 逐条 `r.mkdirStorage(p)` + `exec.ChownApp(id, p)`；`extraEnv := r.baseEnv(id, nextPkg.Manifest.Permissions)`；
+  4. `buildAppUnit(nextPkg.Files["unit.tpl"], port, dataDir, secret, username, readWritePaths, extraEnv)` → `exec.WriteUnitFile(unit, unitContent)` → `markExecutables`；
+  5. `exec.DaemonReload()` → `exec.RestartUnit(unit)` → `waitHealthz(exec, port, nextPkg.Manifest.Healthz, r.upgradeHealthzTimeout)`；
+  6. 任一步失败 → 回滚：`StopUnit(unit)`、`RemoveAll(programDir)`、`Rename(backupDir, programDir)`、`RestartUnit(unit)`；回滚成功或失败都返回 `PlatformError(prepare_failed)`；
+  7. 成功 `exec.RemoveAll(backupDir)` → `platform.UpgradeResult{OperationResult: platform.OperationResult{State: platform.StateHealthy}}`。
+
+**测试（`native_systemd_runtime_test.go`，复用 `executor_test.go` 的 `fakeExecutor`/`newFakeExecutor()`，勿重定义；每个用例 `fs.fsRoot = t.TempDir()`）：**
+1. `Kind()` 返回 `RuntimeNativeSystemd`。
+2. `Prepare` 成功：返回 `PreparedRuntime` 的 `App` 等于入参、`RuntimeID` 非空，`fakeExecutor.calls` 为空（Prepare 无副作用），handle 已登记。
+3. `Prepare` 摘要不匹配 / manifest 身份（ID 或 Version）不匹配 / 源缺失 / 非法端口（0、70000）/ `Grant.UnitName` 非法 → 均 `errors.Is(err, platform.ErrPrepareFailed)` 且 `err.Error()` 等于裸 code。
+4. `Prepare` 在 `load` 或 `secretFor` 为 nil 构造的 runtime 上返回 `prepare_failed`，不 panic。
+5. `Start` 成功：返回 `StateHealthy`；`calls` 含 useradd → provision → 写文件 → chown-app → write-unit → daemon-reload → enable → start 的顺序；`lastUnitContent` 已替换 `__PORT__`/`__DATA_DIR__`/`__NAS_SECRET__` 且含硬化指令与 `extraEnv` 注入行；每个 storage 路径有 `mkdirStorage` + `chown-app`；Start 后 handle 表为空。
+6. `Start` 失败（`failers["StartUnit"]`）：返回 `ErrPrepareFailed`，且 handle 仍被清空（不泄漏）。
+7. `Start` 无 handle（未 Prepare / 已消费 / 别的实例的 RuntimeID）→ `ErrPrepareFailed`，`calls` 为空。
+8. `Stop`/`Restart` 不依赖 handle：直接传 `PreparedRuntime{App: authorized}`（RuntimeID 未登记）可用；`calls` 有对应 `systemctl stop/restart nas-app-<id>.service`，返回状态正确。
+9. `Health`：健康 → `{Healthy: true}`；`failers["CheckHealthz"]` 注入含敏感串的错误 → `{Healthy: false}` 且 `Message` 不含该错误文本。
+10. `Remove`：`KeepData=true` 不调 `deprovisionBase`、调用 `RemoveAppDirs(id, true)`；`KeepData=false` 调 `deprovisionBase`；`calls` 含 stop/disable/`rm -rf /etc/systemd/system/nas-app-<id>.service`/daemon-reload；storage 路径不出现在任何 `rm -rf` 调用中。
+11. `Upgrade` 成功（`CheckHealthz` 默认通过）：`calls` 含 `mv <programDir> <backup>`、`nas-app-provision.sh provision`、write-file、write-unit、restart、healthz-check、末尾 `rm -rf <backup>`；返回 `StateHealthy`。
+12. `Upgrade` healthz 失败回滚：设 `r.upgradeHealthzTimeout = 30 * time.Millisecond`，`failers["CheckHealthz"]` 注入错误 → 返回 `ErrPrepareFailed`，`calls` 末尾含 stop → `rm -rf <programDir>` → `mv <backup> <programDir>` → restart 回滚序列。
+13. 并发 `Prepare→Start`：8 个 goroutine 各自独立 id 同时跑完，全部成功、handle 表为空、无 panic（`go test` 不带 `-race` 也应跑）。
+
+**运行命令（开发机）：** `cd web && GOSUMDB=off go build ./... && GOSUMDB=off go vet ./... && gofmt -l modules/apps`（无输出）；`go test` 留测试机验证：
+`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go vet ./modules/apps && go test ./modules/apps ./modules/apps/platform -count=1 && go test . -run TestArchBoundaries`
+
+**Step 提交：** `git add web/modules/apps/native_systemd_runtime.go web/modules/apps/native_systemd_runtime_test.go && git commit -m "feat(apps-platform): 6b native-systemd Runtime 适配器（Prepare handle 表 + Start/Stop/Remove/Health/Upgrade 委托 Executor）"`
+
+## 6b 完成判据
+
+1. 只新增 `native_systemd_runtime.go` / `native_systemd_runtime_test.go`（加本计划文档与报告），既有生产文件零改动、`platform` 包零改动、无新依赖。
+2. 测试机 `go test ./modules/apps ./modules/apps/platform -count=1` 全绿；新增 13 组用例 PASS；`go test . -run TestArchBoundaries` 通过。
+3. 方案 A 六条约束逐条落到代码（handle 表为实例字段、Start 入口消费、缺 handle 报错不 panic、其余方法不依赖 handle、错误只出裸 code、并发无竞态）。
+4. 发布红线 grep 为空。
