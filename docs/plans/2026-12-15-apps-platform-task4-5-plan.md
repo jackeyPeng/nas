@@ -1046,3 +1046,14 @@ func sha256Hex(b []byte) string {
 1. 只改 `lifecycle.go` 上述三处 + 新增 `platform_registry.go` / `platform_registry_test.go`（加计划与报告）；`platform` 包零改动、无新依赖、不注册 `external-service`、handler 行为零变化。
 2. 开发机 build/vet/gofmt 干净；测试机 `go test ./modules/apps ./modules/apps/platform -count=1` 全绿、新增 6 组用例全 PASS、`go test . -run TestArchBoundaries` ok、全量 `go test ./... -count=1` 27 包 ok / 0 FAIL。
 3. 发布红线 grep 为空。
+
+
+### 6c 实现记录（2026-12-16）
+
+- 交付：新增 `web/modules/apps/platform_registry.go`（91 行）+ `platform_registry_test.go`（219 行，6 组用例）；`web/modules/apps/lifecycle.go` 仅 3 处改动（import platform、`registry` 增 `platformReg *platform.Registry`、`InitApps` 末尾调用 `newPlatformRegistry` 并赋值），全部 handler 与既有 helper 零改动；`platform` 包、`go.mod`/`go.sum` 未动；opencode（claude-sonnet-5）执行、parent 复核 + 测试机验证，无偏离。
+- 接线内容：`NewManagedPackageProvider(newStagedPackageLoader(dataDir))` + `NewNativeSystemdRuntime(exec, newStagedTarballLoader(dataDir), installedSecretFor(db))` + `Allow(ProviderManagedPackage, RuntimeNativeSystemd)`；未注册 `external-service`。两个 loader 先过 `idPattern` 再触盘（防路径穿越）；`stagedSignaturePath = <dataDir>/tmp/apps/<id>.sig`。
+- **6d 前提（尚未实现，6d 必须补）**：`installFromTarball`（手工上传 + 市场安装共用）与升级入口在写 staged tarball 的同时，把 detached 签名原始字节（0600）写入 `stagedSignaturePath(dataDir, id)`；confirm 成功与 delete 清理 staged 包时一并删除该 `.sig` 文件。否则 6d 里 `ManagedPackageProvider.Resolve` 的 loader 会因缺 `.sig` 返回 `prepare_failed`。
+- 验证：
+  - 开发机（opencode）：`go build ./...` / `go vet ./...` / `gofmt -l modules/apps` 无输出 exit 0（输出见 `docs/opencode/2026-12-16-platform-registry-6c/TASK-REPORT.md`）。
+  - 测试机 10.216.10.57（`~/nas-src`）：`go vet ./modules/apps` → 0；`go test ./modules/apps ./modules/apps/platform -count=1` 全绿；新增 6 组用例（`TestInitAppsWiresPlatformRegistry`、`TestNewPlatformRegistryRejectsMissingDependencies`、`TestStagedPackageLoader`、`TestStagedSignaturePath`、`TestStagedTarballLoader`、`TestInstalledSecretFor`）全 PASS；`go test . -run TestArchBoundaries` ok；全量 `go test ./... -count=1` → 27 包 ok / 0 FAIL（与基线一致）。
+- 下一任务：6d（`handleInstall`/`handleUpgrade`/`handleAppDelete` 改调 `Orchestrator.Execute`，含上述 `.sig` 暂存前提；有行为变更，必须 6a-6c 全绿（已满足）+ 测试机装/升/删回归通过才做）。

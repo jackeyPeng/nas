@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"nas-panel/common"
+	"nas-panel/modules/apps/platform"
 	"nas-panel/modules/base"
 	"nas-panel/modules/version"
 )
@@ -39,9 +40,10 @@ func stagedTarballPath(dataDir, id string) string {
 // registry 聚合 apps 模块的运行时状态：db 连接、数据目录、执行器。
 // main.go 调 InitApps(dataDir) 后得到的单例，供全部 handler 共用。
 type registry struct {
-	db       *sql.DB
-	dataDir  string
-	executor Executor
+	db          *sql.DB
+	dataDir     string
+	executor    Executor
+	platformReg *platform.Registry
 
 	// installMu 序列化"分配端口+落 pending 台账"这段关键区——两个并发
 	// install 请求必须不能分配到同一端口（allocatePort 的 bind 探测 +
@@ -64,6 +66,11 @@ func InitApps(dataDir string) error {
 		dataDir:  dataDir,
 		executor: NewDefaultExecutor(),
 	}
+	platformReg, err := newPlatformRegistry(reg.dataDir, reg.executor, reg.db)
+	if err != nil {
+		return fmt.Errorf("初始化 apps platform 注册表失败: %w", err)
+	}
+	reg.platformReg = platformReg
 	return nil
 }
 
