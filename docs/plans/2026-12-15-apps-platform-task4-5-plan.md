@@ -1001,3 +1001,48 @@ func sha256Hex(b []byte) string {
   - 测试机 10.216.10.57（`~/nas-src`，go1.27.5）：`go vet ./modules/apps` → 0；`go test ./modules/apps ./modules/apps/platform -count=1` 全绿；`go test ./modules/apps -run TestNativeSystemdRuntime -v` → 13 组用例全 PASS；`go test . -run TestArchBoundaries` → ok；全量 `go test ./... -count=1` → 27 个包 ok、0 FAIL（与 6a 基线一致）。
   - `-race` 未跑：本机 `CGO_ENABLED=0`，`go test -race` 报 requires cgo；并发用例 `TestNativeSystemdRuntimeConcurrentPrepareStart`（8 goroutine）在普通模式下通过。
 - 下一任务：6c（`InitApps` 注册 provider/runtime + `Allow(managed-package, native-systemd)`），纯接线、无行为变更。
+
+
+## Task 6c: InitApps 接线（注册 managed-package + native-systemd 并 Allow，2026-12-16 追加）
+
+**Files:**
+- Modify: `web/modules/apps/lifecycle.go`（仅三处：`registry` 增 `platformReg *platform.Registry` 字段、import `nas-panel/modules/apps/platform`、`InitApps` 末尾调用 `newPlatformRegistry`）
+- Create: `web/modules/apps/platform_registry.go`
+- Test: `web/modules/apps/platform_registry_test.go`
+- 不改任何 handler、不碰 `platform` 包、不加依赖、不注册 `external-service`。
+
+**边界：** 6c 只让注册表就绪（`reg.platformReg` 可 `Resolve(managed-package, native-systemd)`），旧 handler 仍走老路径，行为零变化。
+
+**语义：**
+
+- `newPlatformRegistry(dataDir string, exec Executor, db *sql.DB) (*platform.Registry, error)`：
+  - `dataDir == ""` 或 `exec == nil` 或 `db == nil` → 返回 error（不 panic）；
+  - `r := platform.NewRegistry()`；
+  - `r.RegisterProvider(NewManagedPackageProvider(newStagedPackageLoader(dataDir)))`；
+  - `r.RegisterRuntime(NewNativeSystemdRuntime(exec, newStagedTarballLoader(dataDir), installedSecretFor(db)))`；
+  - `r.Allow(platform.ProviderManagedPackage, platform.RuntimeNativeSystemd)`；
+  - 任一步错误原样返回，由 `InitApps` 包成 `fmt.Errorf("初始化 apps platform 注册表失败: %w", err)`。
+- `stagedSignaturePath(dataDir, id string) string` → `filepath.Join(appsTmpDir(dataDir), id+".sig")`。与 `stagedTarballPath` 同目录；**6d 前提**：install/upgrade 写 staged tarball 时把 detached 签名原始字节写入该路径（0600），confirm/delete 清理时一并删除（6c 不改写盘/清理逻辑）。
+- `newStagedPackageLoader(dataDir string) func(reference string) (tarball, sig []byte, err error)`：`reference` 必须匹配 `idPattern`（`manifest.go` 已有 `[a-z0-9-]{2,24}`，防路径穿越），不匹配直接 error 不触盘；读 `stagedTarballPath(dataDir, reference)` 与 `stagedSignaturePath(dataDir, reference)`，任一读失败返回 error。
+- `newStagedTarballLoader(dataDir string) func(reference string) ([]byte, error)`：同样 `idPattern` 校验后读 `stagedTarballPath`。
+- `installedSecretFor(db *sql.DB) func(id string) (string, error)`：`getInstalledApp(db, id)`；查询失败、无记录、或 `Secret == ""` → error；否则返回 `Secret`（供 `Runtime.Upgrade` 复用旧密钥；Task 9 SecretRef 后替换）。
+- `InitApps`：`reg = &registry{...}` 之后调 `newPlatformRegistry(reg.dataDir, reg.executor, reg.db)`；失败返回 `fmt.Errorf("初始化 apps platform 注册表失败: %w", err)`；成功写 `reg.platformReg`。`registry` 结构体其余字段与全部 handler 逻辑不动。
+
+**测试（`platform_registry_test.go`，复用 `executor_test.go` 的 `fakeExecutor`/`newFakeExecutor` 与 `openAppsDB`/`insertInstalledApp`，勿重定义）：**
+
+1. `TestInitAppsWiresPlatformRegistry`：`InitApps(t.TempDir())` 成功；`reg.platformReg != nil`；`Resolve(ProviderManagedPackage, RuntimeNativeSystemd)` 返回 `*ManagedPackageProvider` 与 `*NativeSystemdRuntime`（Kind 匹配）；`Resolve(ProviderMarket, RuntimeNativeSystemd)` → `platform.ErrUnknownProvider`；`Resolve(ProviderManagedPackage, RuntimeExternalService)` → `platform.ErrUnknownRuntime`；测试前后保存/恢复包级 `reg`（用 `t.Cleanup`）。
+2. `TestNewPlatformRegistryRejectsMissingDependencies`：`exec=nil` / `db=nil` / `dataDir=""` 各自返回 error。
+3. `TestStagedPackageLoader`：在 `appsTmpDir(dataDir)` 写 `<id>.tar.gz` 与 `<id>.sig` → 返回逐字节一致；缺 sig → error；缺 tarball → error；非法 reference（`"../x"`、`"a/b"`、`""`、`"A"`）→ error 且不写任何文件。
+4. `TestStagedSignaturePath`：结果等于 `filepath.Join(appsTmpDir(dir), id+".sig")`。
+5. `TestStagedTarballLoader`：成功返回逐字节一致；缺文件 → error；非法 reference → error。
+6. `TestInstalledSecretFor`：`openAppsDB` 后 `insertInstalledApp` 含 `Secret: "supersecret"` → 返回 `"supersecret"`；未知 id → error；`Secret: ""` → error。
+
+**运行命令（开发机）：** `cd web && GOSUMDB=off go build ./... && GOSUMDB=off go vet ./... && gofmt -l modules/apps`；测试机：`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH GOSUMDB=off go vet ./modules/apps && go test ./modules/apps ./modules/apps/platform -count=1 && go test . -run TestArchBoundaries`。
+
+**Step 提交：** `git add web/modules/apps/lifecycle.go web/modules/apps/platform_registry.go web/modules/apps/platform_registry_test.go && git commit -m "feat(apps-platform): 6c InitApps 注册 managed-package provider + native-systemd runtime 并 Allow"`
+
+## 6c 完成判据
+
+1. 只改 `lifecycle.go` 上述三处 + 新增 `platform_registry.go` / `platform_registry_test.go`（加计划与报告）；`platform` 包零改动、无新依赖、不注册 `external-service`、handler 行为零变化。
+2. 开发机 build/vet/gofmt 干净；测试机 `go test ./modules/apps ./modules/apps/platform -count=1` 全绿、新增 6 组用例全 PASS、`go test . -run TestArchBoundaries` ok、全量 `go test ./... -count=1` 27 包 ok / 0 FAIL。
+3. 发布红线 grep 为空。
