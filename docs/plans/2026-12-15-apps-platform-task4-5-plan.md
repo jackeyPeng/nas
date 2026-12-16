@@ -624,3 +624,267 @@ git commit -m "feat(apps-platform): Orchestrator 状态机与 app_operations 持
   - 单跑 `TestExecuteWalksThroughStatesAndPersistsDigest` → PASS（覆盖 resolved→health 全链 + `grant_digest` 落库一致性）
 - 已知的自留问题（不影响本任务门禁，留给 Task 6）：`newID` 注入点目前未被 `Execute` 消费（操作 ID 由调用方传入），Task 6 接真实 Runtime 时要么用它生成 ID，要么删掉以免悬空注入点。
 - 下一任务：Task 6（把托管包装载迁到 managed-package + native-systemd），是本计划里第一次产生真实副作用的迁移，需要先在测试机建立"装/升/删"回归基线。
+---
+
+# Task 6 拆解与 6a 详细实施（2026-12-15 追加）
+
+Task 6 的目标是"把现有托管包装载迁到 managed-package + native-systemd"，但一次性替换 `lifecycle.go` 的装/升/删会让真实副作用和状态机同时变更，回归面太大。因此拆成四片，每片单独可测、可回滚：
+
+| 切片 | 内容 | 是否改变线上行为 |
+|---|---|---|
+| 6a | `managed-package` Provider 适配器：staged 源 → 验签 → 解包 → 映射 `platform.ApplicationSpec` | 否（只新增，不接线） |
+| 6b | `native-systemd` Runtime 适配器：Prepare/Start/Stop/Remove 委托现有 `Executor` + unit 渲染 + `waitHealthz` | 否（只新增） |
+| 6c | `InitApps` 里注册 provider/runtime + `Allow(managed-package, native-systemd)` | 否（注册表就绪，旧 handler 仍走老路径） |
+| 6d | `handleInstall/handleUpgrade/handleAppDelete` 改调 `Orchestrator.Execute` | **是**——必须有 6a-6c 全绿 + 测试机装/升/删回归通过才做 |
+
+**回归基线（2026-12-15 建立，两台测试机、master `4973404`）**：
+
+| 机器 | go build | go vet | go test ./... -count=1 | ok 包数 | FAIL 包数 |
+|---|---|---|---|---|---|
+| 10.216.10.57 | 0 | 0 | 0 | 27 | 0 |
+| 10.216.10.48 | 0 | 0 | 0 | 27 | 0 |
+
+两台机器结果一致，全部 27 个测试包通过、无失败、无跳过。这同时说明 10.216.10.48 之前那条 `TestHandlePoolDeleteRejectsUnmatchedLivePool`（宿主存在真实纳管池导致 500 vs 409）已被 `5a31a88` 修好——6a-6d 的改动都应以这张基线为准做前后对比。
+
+## Task 6a: managed-package Provider 适配器
+
+**Files:**
+- Create: `web/modules/apps/managed_package_provider.go`
+- Test: `web/modules/apps/managed_package_provider_test.go`
+
+**Interfaces:**
+- Consumes: `platform.Provider`/`ResolvedApplication`/`ResolveRequest`/`ApplicationSpec`/`NewError`/`ErrorCodePrepareFailed`/`ProviderManagedPackage`/`RuntimeNativeSystemd`；`apps.Manifest`、`Permissions`、`AppPackage`、`verifyAppSignatureTrusted(tarball, sig []byte) error`、`UnpackAppPackage(tarball []byte) (*AppPackage, error)`
+- Produces:
+  - `type ManagedPackageProvider struct{ ... }`；`NewManagedPackageProvider(load func(reference string) (tarball, sig []byte, err error)) *ManagedPackageProvider`
+  - `func (p *ManagedPackageProvider) Kind() platform.ProviderKind`
+  - `func (p *ManagedPackageProvider) Resolve(ctx context.Context, req platform.ResolveRequest) (platform.ResolvedApplication, error)`
+  - `func (p *ManagedPackageProvider) Verify(ctx context.Context, resolved platform.ResolvedApplication) error` —— 验签已在 `Resolve` 内完成，这里返回 nil（保留接口语义，不重复验）
+  - `func applicationSpecFromManifest(m *Manifest, sourceDigest, reference string) platform.ApplicationSpec`
+  - ~~`func sha256Hex(b []byte) string`~~ —— 包内 `market.go:32` 已有同签名同实现的 `sha256Hex`，直接复用，不重复定义（实现时发现，见下方实现记录）
+- **边界**：`UnitTemplate`/`UnitName` 留空。unit 的命名与渲染属于 `native-systemd` Runtime（6b）的职责，在这里复制一份会立刻产生两套 unit 生成逻辑。`RuntimeKind` 固定填 `platform.RuntimeNativeSystemd`——托管包的运行方式由装载形态决定，不由 manifest 声明。
+
+- [ ] **Step 1: 写失败测试**
+
+```go
+package apps
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"nas-panel/modules/apps/platform"
+)
+
+func fakeManifest() *Manifest {
+	return &Manifest{
+		ID: "demo", Name: "Demo", Version: "1.2.3", Spec: "0.1",
+		Port: 9000, Entry: "app/main", Healthz: "/healthz",
+		Permissions: Permissions{
+			Storage: []string{"/data/nas1/Demo"},
+			DB:      "pgsql",
+			Cache:   true,
+			MQTT:    MQTTPermission{Sub: []string{"in/t"}, Pub: []string{"out/t"}},
+		},
+	}
+}
+
+func newTestProvider(t *testing.T, m *Manifest) *ManagedPackageProvider {
+	t.Helper()
+	p := NewManagedPackageProvider(func(reference string) ([]byte, []byte, error) {
+		if reference != "staged-1" {
+			return nil, nil, errors.New("not staged")
+		}
+		return []byte("tarball-bytes"), []byte("sig"), nil
+	})
+	p.verify = func(tarball, sig []byte) error { return nil }
+	p.unpack = func(tarball []byte) (*AppPackage, error) {
+		return &AppPackage{Manifest: m, Tarball: tarball}, nil
+	}
+	return p
+}
+
+func TestManagedPackageProviderResolveMapsManifest(t *testing.T) {
+	p := newTestProvider(t, fakeManifest())
+	got, err := p.Resolve(context.Background(), platform.ResolveRequest{Reference: "staged-1"})
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	spec := got.Spec
+	if spec.ID != "demo" || spec.Version != "1.2.3" || spec.SpecVersion != "0.1" {
+		t.Fatalf("identity mapping: %#v", spec)
+	}
+	if spec.ProviderKind != platform.ProviderManagedPackage || spec.RuntimeKind != platform.RuntimeNativeSystemd {
+		t.Fatalf("kinds: %s / %s", spec.ProviderKind, spec.RuntimeKind)
+	}
+	if spec.RequestedPort != 9000 || spec.Entry != "app/main" || spec.Healthz != "/healthz" {
+		t.Fatalf("runtime fields: %#v", spec)
+	}
+	if spec.SourceDigest != sha256Hex([]byte("tarball-bytes")) {
+		t.Fatalf("source digest: %s", spec.SourceDigest)
+	}
+	if spec.SourceReference != "staged-1" {
+		t.Fatalf("source reference: %s", spec.SourceReference)
+	}
+	want := map[string]bool{
+		"storage:/data/nas1/Demo": true, "db:pgsql": true, "cache": true,
+		"mqtt:sub:in/t": true, "mqtt:pub:out/t": true,
+	}
+	for _, perm := range spec.RequestedPermissions {
+		delete(want, perm)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing permissions: %#v (got %#v)", want, spec.RequestedPermissions)
+	}
+	if spec.UnitTemplate != "" || spec.UnitName != "" {
+		t.Fatalf("unit fields must stay empty at spec stage: %#v", spec)
+	}
+}
+
+func TestManagedPackageProviderRejectsUntrustedSignature(t *testing.T) {
+	p := newTestProvider(t, fakeManifest())
+	p.verify = func(tarball, sig []byte) error { return errors.New("ed25519: bad signature from 10.1.2.3 /opt/nas/secret") }
+	_, err := p.Resolve(context.Background(), platform.ResolveRequest{Reference: "staged-1"})
+	if !errors.Is(err, platform.ErrPrepareFailed) {
+		t.Fatalf("want ErrPrepareFailed, got %v", err)
+	}
+	if string(platform.NewError(platform.ErrorCodePrepareFailed, nil).Error()) != err.Error() {
+		t.Fatalf("error text must be the bare code, got %q", err.Error())
+	}
+}
+
+func TestManagedPackageProviderFailsWhenSourceMissing(t *testing.T) {
+	p := newTestProvider(t, fakeManifest())
+	_, err := p.Resolve(context.Background(), platform.ResolveRequest{Reference: "not-staged"})
+	if !errors.Is(err, platform.ErrPrepareFailed) {
+		t.Fatalf("want ErrPrepareFailed, got %v", err)
+	}
+}
+```
+
+- [ ] **Step 2: 跑测试确认失败**（测试机）
+
+`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps -run 'TestManagedPackageProvider' -v`
+Expected: FAIL —— `undefined: NewManagedPackageProvider`、`p.verify undefined`
+
+- [ ] **Step 3: 实现最小版本**
+
+```go
+package apps
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+
+	"nas-panel/modules/apps/platform"
+)
+
+type ManagedPackageProvider struct {
+	load   func(reference string) (tarball, sig []byte, err error)
+	verify func(tarball, sig []byte) error
+	unpack func(tarball []byte) (*AppPackage, error)
+}
+
+func NewManagedPackageProvider(load func(reference string) (tarball, sig []byte, err error)) *ManagedPackageProvider {
+	return &ManagedPackageProvider{
+		load:   load,
+		verify: verifyAppSignatureTrusted,
+		unpack: UnpackAppPackage,
+	}
+}
+
+func (p *ManagedPackageProvider) Kind() platform.ProviderKind {
+	return platform.ProviderManagedPackage
+}
+
+func (p *ManagedPackageProvider) Resolve(_ context.Context, req platform.ResolveRequest) (platform.ResolvedApplication, error) {
+	tarball, sig, err := p.load(req.Reference)
+	if err != nil {
+		return platform.ResolvedApplication{}, platform.NewError(platform.ErrorCodePrepareFailed, err)
+	}
+	if err := p.verify(tarball, sig); err != nil {
+		return platform.ResolvedApplication{}, platform.NewError(platform.ErrorCodePrepareFailed, err)
+	}
+	pkg, err := p.unpack(tarball)
+	if err != nil {
+		return platform.ResolvedApplication{}, platform.NewError(platform.ErrorCodePrepareFailed, err)
+	}
+	return platform.ResolvedApplication{Spec: applicationSpecFromManifest(pkg.Manifest, sha256Hex(tarball), req.Reference)}, nil
+}
+
+// Verify 是接口要求的一次显式复核点；签名与包布局已在 Resolve 内校验过，
+// 这里不重复做（重复验签不会增加安全性，只会让同一份错误出现两条路径）。
+func (p *ManagedPackageProvider) Verify(_ context.Context, _ platform.ResolvedApplication) error {
+	return nil
+}
+
+func applicationSpecFromManifest(m *Manifest, sourceDigest, reference string) platform.ApplicationSpec {
+	perms := make([]string, 0, len(m.Permissions.Storage)+4+len(m.Permissions.MQTT.Sub)+len(m.Permissions.MQTT.Pub))
+	for _, s := range m.Permissions.Storage {
+		perms = append(perms, "storage:"+s)
+	}
+	if m.Permissions.DB != "" {
+		perms = append(perms, "db:"+m.Permissions.DB)
+	}
+	if m.Permissions.Cache {
+		perms = append(perms, "cache")
+	}
+	for _, t := range m.Permissions.MQTT.Sub {
+		perms = append(perms, "mqtt:sub:"+t)
+	}
+	for _, t := range m.Permissions.MQTT.Pub {
+		perms = append(perms, "mqtt:pub:"+t)
+	}
+	if m.Permissions.Notifications {
+		perms = append(perms, "notifications")
+	}
+	return platform.ApplicationSpec{
+		ID:                   m.ID,
+		Name:                 m.Name,
+		Version:              m.Version,
+		SpecVersion:          m.Spec,
+		ProviderKind:         platform.ProviderManagedPackage,
+		RuntimeKind:          platform.RuntimeNativeSystemd,
+		Entry:                m.Entry,
+		Healthz:              m.Healthz,
+		RequestedPort:        m.Port,
+		RequestedPermissions: perms,
+		RequestedResources:   append([]string(nil), m.Permissions.Storage...),
+		SourceDigest:         sourceDigest,
+		SourceReference:      reference,
+	}
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+```
+
+- [ ] **Step 4: 跑测试确认通过**（测试机）
+
+`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps -count=1` → 期望全绿（含既有 manifest/package/unit 用例）
+
+- [ ] **Step 5: 提交**
+
+`git add web/modules/apps/managed_package_provider.go web/modules/apps/managed_package_provider_test.go && git commit -m "feat(apps-platform): 6a managed-package Provider 适配器（验签+解包→ApplicationSpec）"`
+
+## 6a 完成判据
+
+1. 测试机 `go test ./modules/apps -count=1` 全绿，新增 3 条用例 PASS
+2. `go test ./... -run TestArchBoundaries` 通过（apps 未新增跨模块 import）
+3. 未修改 `lifecycle.go`/`executor.go`/`unit.go`/`manifest.go`/`sign.go`/`package.go`（`git status` 只有两个新文件）
+4. 发布红线 grep 为空
+
+### 6a 实现记录（2026-12-15）
+
+- 交付：`web/modules/apps/managed_package_provider.go`（108 行）+ `managed_package_provider_test.go`，opencode 执行、人工复核、测试机验证。
+- 与计划的两处修整（语义不变）：
+  1. 计划里要新增的 `sha256Hex` 与既有 `market.go:32` 的同名函数冲突（`go build` 报 `redeclared`）——删除新定义、复用既有的（实现逐字相同：sha256 后 hex.EncodeToString）。
+  2. `ManagedPackageProvider` 的 `verify`/`unpack` 字段保留为可注入项（测试桩用），生产构造仍指向 `verifyAppSignatureTrusted` / `UnpackAppPackage`。
+- 遵守边界：`UnitTemplate`/`UnitName` 留空，unit 命名与渲染留给 6b；`RuntimeKind` 固定 `RuntimeNativeSystemd`。
+- 验证：
+  - opencode 侧：`go build ./...` / `go vet ./...` / `gofmt -l web/modules/apps` 全部干净（输出见 `docs/opencode/2026-12-15-managed-package-6a/TASK-REPORT.md`）
+  - 测试机 10.216.10.57：`go vet ./modules/apps` → 0；三条新用例 `TestManagedPackageProviderResolveMapsManifest` / `…RejectsUntrustedSignature` / `…FailsWhenSourceMissing` 全部 PASS；`go test ./modules/apps -count=1` → 0 失败；`go test . -run TestArchBoundaries` → `ok nas-panel 0.018s`
+  - 尚未跑全仓 `go test ./...`（对比基线 27/0）：留给 6c 接线后一并做，6a 只新增文件不影响其它包
