@@ -4,7 +4,7 @@
 # 用法: sudo ./setup.sh
 #
 # 包含服务: Samba, NFS, FTP, WebDAV, S3, NAS Web Panel
-# 基座服务 (NAS_EDITION=server 时纳管): PostgreSQL, Valkey, Mosquitto
+# 基座服务 (NAS_EDITION=hub 时纳管): PostgreSQL, Valkey, Mosquitto
 # 安全: Fail2ban, UFW 防火墙, unattended-upgrades
 # 11步部署, 自动检测当前用户
 # 开关: --config-only 仅同步配置
@@ -123,6 +123,9 @@ if [ -z "$NAS_USER" ] || [ "$NAS_USER" = "root" ]; then
 fi
 DATA_DIR="/data"
 NAS_DIR="/opt/nas"
+# 面板系统数据目录（web/main.go 同一路径），非存储池 $DATA_DIR；edition
+# 文件落这里，与 apps.db/base.db 同级（见版本形态判定）。
+PANEL_DATA_DIR="/opt/nas/data"
 BUNDLE_VERSION="v1.0.0"
 
 # 获取脚本所在目录的绝对路径（仓库根目录）
@@ -173,19 +176,49 @@ else
 fi
 
 # ==================== 版本形态判定（NAS_EDITION） ====================
-# NAS_EDITION=server 时额外纳管基座服务（PostgreSQL/Valkey/Mosquitto），供
-# 面板"应用平台"里需要数据库/缓存/消息队列的应用使用；默认 home（纯家用
-# NAS，不装这三者，减小攻击面与资源占用）。与 FRESH_INSTALL 同一风格：
-# 调用方（install.sh）可显式传入，未传时回退默认值，不读 .env（基座服务
-# 是否纳管属于部署期决策，不是运行期可改的密码类配置）。
-NAS_EDITION="${NAS_EDITION:-home}"
-case "$NAS_EDITION" in
-    home|server) ;;
-    *)
-        echo "错误: NAS_EDITION 取值非法: $NAS_EDITION（支持: home, server）"
+# NAS_EDITION=hub（家庭数字中心版）时额外纳管基座服务（PostgreSQL/Valkey/
+# Mosquitto）、面板侧注册 apps/base 模块与路由；nas（纯NAS版，默认）不装
+# 这三者、面板不注册 apps/base，减小攻击面与资源占用（旧值 home/server
+# 作为别名兼容）。解析顺序（与 web/common/edition.go InitEdition 的文件
+# 优先语义保持口径一致，脚本侧多一层环境变量最高优先）：
+#   1. 环境变量 NAS_EDITION 非空 → 用它（install.sh 可显式传入）；
+#   2. 否则 $PANEL_DATA_DIR/edition 文件存在 → 读文件（已装过机器的既有档位）；
+#   3. 否则 $PANEL_DATA_DIR/base.db 存在 → hub，否则 nas（老机器升级迁移
+#      检测：v1.5 之前的服务器版已有 base.db，纯NAS版无）。
+normalize_edition() {
+    case "$(echo "$1" | tr '[:upper:]' '[:lower:]' | xargs)" in
+        nas|home) echo "nas" ;;
+        hub|server) echo "hub" ;;
+        *) echo "" ;;
+    esac
+}
+
+if [ -n "${NAS_EDITION:-}" ]; then
+    NAS_EDITION_RAW="$NAS_EDITION"
+elif [ -f "$PANEL_DATA_DIR/edition" ]; then
+    NAS_EDITION_RAW="$(cat "$PANEL_DATA_DIR/edition")"
+elif [ -f "$PANEL_DATA_DIR/base.db" ]; then
+    NAS_EDITION_RAW="hub"
+else
+    NAS_EDITION_RAW="nas"
+fi
+
+NAS_EDITION="$(normalize_edition "$NAS_EDITION_RAW")"
+if [ -z "$NAS_EDITION" ]; then
+    echo "错误: NAS_EDITION 取值非法: $NAS_EDITION_RAW（支持: nas, hub；兼容旧值 home, server）"
+    exit 1
+fi
+
+# 降级拒绝：机器已落过 hub（家庭数字中心版）edition 文件，本次解析结果却是
+# nas——不支持从家庭数字中心版降级为纯NAS版（apps/base 相关数据与配置
+# 不保证能安全清理），报错退出而不是静默接受。
+if [ -f "$PANEL_DATA_DIR/edition" ]; then
+    EXISTING_EDITION="$(normalize_edition "$(cat "$PANEL_DATA_DIR/edition")")"
+    if [ "$EXISTING_EDITION" = "hub" ] && [ "$NAS_EDITION" = "nas" ]; then
+        echo "错误: 不支持从家庭数字中心版降级为纯NAS版（当前已是 hub 档位）"
         exit 1
-        ;;
-esac
+    fi
+fi
 
 if [ ! -f "$ENV_FILE" ]; then
     echo "错误: 未找到 $ENV_FILE"
@@ -221,6 +254,16 @@ if [ ! -e "$NAS_DIR" ]; then
     mkdir -p /opt
     ln -sfn "$SCRIPT_DIR" "$NAS_DIR"
 fi
+
+# 落盘 edition 文件：必须放在 /opt/nas 软链接就位之后（此前 mkdir -p
+# /opt/nas/data 会把 /opt/nas 建成真实目录、占掉软链接位，install.sh 之外
+# 手工跑 setup.sh 的新装路径会因此错乱）；此时 $PANEL_DATA_DIR 解析到仓库
+# 实体目录下，随后的 migrate_ownership_to_nas_user 会自动把新建的 data 目录
+# 归到 NAS_USER。内容与 web/main.go 的 common.InitEdition 读到的一致，
+# 供下次 setup.sh/升级复跑时文件优先读取。
+mkdir -p "$PANEL_DATA_DIR"
+printf '%s\n' "$NAS_EDITION" > "$PANEL_DATA_DIR/edition"
+chmod 644 "$PANEL_DATA_DIR/edition"
 
 # ==================== 属主迁移：root → NAS_USER（面板降权，幂等） ====================
 # 老机器（root 面板 + root 属主数据）跑 apply-upgrade.sh 时经由其对
@@ -679,10 +722,10 @@ echo "    bucket 列表: public 目录自动成为一个 bucket"
 echo "    访问方式: s3cmd --no-ssl --host=NAS_IP:9000 ls s3://public/"
 
 # ==================== [9/11] 基座服务 (PostgreSQL/Valkey/Mosquitto) ====================
-# 仅 NAS_EDITION=server 安装；纯家用版（home，默认）完全跳过本段——不装
-# 这三个包，不碰 sudoers 基座条目之外的任何系统状态。面板侧的"基座服务"
-# 页面与应用安装时的能力校验（web/modules/base）与此脚本是否装了包无关，
-# 面板自己会探测 systemctl/psql 是否存在；装机阶段的职责只是：
+# 仅 NAS_EDITION=hub（家庭数字中心版）安装；纯NAS版（nas，默认）完全跳过
+# 本段——不装这三个包，不碰 sudoers 基座条目之外的任何系统状态。面板侧的
+# "基座服务"页面与应用安装时的能力校验（web/modules/base）与此脚本是否
+# 装了包无关，面板自己会探测 systemctl/psql 是否存在；装机阶段的职责只是：
 #   1. 装包（apt，不自动 enable——让它们保持 apt 装完的默认态）
 #   2. 写最小绑定本机的配置（Valkey/Mosquitto 只听 127.0.0.1，不对外暴露）
 #   3. 显式 disable --now 三个单元——纳管但默认关闭，用户在面板"基座服务"
@@ -692,7 +735,7 @@ echo "    访问方式: s3cmd --no-ssl --host=NAS_IP:9000 ls s3://public/"
 #      也不应把用户已手动启用的基座服务又关掉——因此用 is-enabled 幂等判断
 #      （已 enabled 的不重复 disable），而不是无条件 disable --now。
 echo ""
-if [ "$NAS_EDITION" != "server" ]; then
+if [ "$NAS_EDITION" != "hub" ]; then
     echo "[9/11] 基座服务 (PostgreSQL/Valkey/Mosquitto)...（NAS_EDITION=$NAS_EDITION，跳过）"
 elif [ "$CONFIG_ONLY" = true ]; then
     echo "[9/11] 基座服务 (PostgreSQL/Valkey/Mosquitto)...（--config-only 跳过安装，仅刷新配置文件）"
@@ -961,6 +1004,8 @@ echo ""
 echo "========================================="
 echo "NAS 部署完成!"
 echo "========================================="
+echo ""
+echo "版本档位: $NAS_EDITION"
 echo ""
 echo "服务状态:"
 for svc in smbd nmbd fail2ban nas-panel; do

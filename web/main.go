@@ -88,6 +88,23 @@ func printVersion() {
 	fmt.Printf("nas-panel %s (commit %s, built %s)\n", version.DisplayVersion, version.GitCommit, version.BuildTime)
 }
 
+// registerHubRoutes 仅在家庭数字中心版（EditionHub）档位注册
+// apps/base 模块路由（/api/apps*、/apps/*、/api/base*）；纯NAS版
+// （EditionNAS）不调用这三个 RegisterRoutes/RegisterProxyRoutes，对应
+// 路径在 mux 上根本不存在（404），不是"API 照常、前端隐藏"（版本身份
+// 拍板，见 common/edition.go）。
+//
+// 独立抽成函数是为了能在 main_test.go 里按档位构造 mux 断言路由是否
+// 注册，不需要跑整个 main()。
+func registerHubRoutes(mux *http.ServeMux, edition common.Edition) {
+	if edition != common.EditionHub {
+		return
+	}
+	apps.RegisterRoutes(mux)
+	apps.RegisterProxyRoutes(mux)
+	base.RegisterRoutes(mux)
+}
+
 // registerExampleModuleSDK 接入 Module SDK（common.LifecycleModule）：
 // 示例模块经 common.Registry 接入，与现有裸函数模块在同一个 mux 上
 // 共存。Phase 1 不提供生产态 ServiceExecutor，示例服务永远走
@@ -226,6 +243,9 @@ func main() {
 	if d := os.Getenv("NAS_DATA_DIR"); d != "" {
 		dataDir = d
 	}
+	// 版本档位（纯NAS版 nas / 家庭数字中心版 hub）：先于全部模块初始化解析，
+	// 后续 apps/base 的 Init 与路由注册均据此裁剪（见 registerHubRoutes）。
+	common.InitEdition(dataDir)
 	common.InitAuditLog(dataDir)
 	common.InitEventBus(dataDir)
 	if err := tasks.InitTasks(dataDir); err != nil {
@@ -245,11 +265,15 @@ func main() {
 		notifications.SetEnabledGuard(ai.IsEnabled)
 		notifications.StartSubscriber()
 	}
-	if err := apps.InitApps(dataDir); err != nil {
-		log.Printf("WARNING: apps registry init failed: %v", err)
-	}
-	if err := base.InitBase(dataDir); err != nil {
-		log.Printf("WARNING: base registry init failed: %v", err)
+	// apps/base 涉及 sudo systemctl/useradd/写 unit 的能力面，纯NAS版不初始化
+	// （不创建 apps.db/base.db），不是"API 照常、前端隐藏"（见版本身份拍板）。
+	if common.CurrentEdition() == common.EditionHub {
+		if err := apps.InitApps(dataDir); err != nil {
+			log.Printf("WARNING: apps registry init failed: %v", err)
+		}
+		if err := base.InitBase(dataDir); err != nil {
+			log.Printf("WARNING: base registry init failed: %v", err)
+		}
 	}
 	if err := triggers.InitTriggers(dataDir); err != nil {
 		log.Printf("WARNING: triggers init failed: %v", err)
@@ -292,9 +316,7 @@ func main() {
 	events.RegisterRoutes(mux)
 	filemgmt.RegisterRoutes(mux)
 	ai.RegisterRoutes(mux)
-	apps.RegisterRoutes(mux)
-	apps.RegisterProxyRoutes(mux)
-	base.RegisterRoutes(mux)
+	registerHubRoutes(mux, common.CurrentEdition())
 	tasks.RegisterRoutes(mux, ai.IsEnabled)
 	notifications.RegisterRoutes(mux, ai.IsEnabled)
 	triggers.RegisterRoutes(mux, ai.IsEnabled)

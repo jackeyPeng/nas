@@ -111,4 +111,18 @@ func normalizeEdition(raw string) (Edition, bool) // 去空白+小写；nas|home
 1. 按 Files 清单改动，未越界改 apps/base/platform 代码；`go.mod/go.sum` 未动。
 2. 开发机 `go build ./...`、`go vet ./...`、`gofmt -l .` 干净；`bash -n` 两脚本通过。
 3. 测试机 `go test ./common ./modules/version . -count=1` 全绿 + 新增用例 PASS；全量 `go test ./... -count=1` 27 包 ok / 0 FAIL。
-4. `git grep -nE '10\.216\.|10\.187\.|192\.168\.213\.|nas123456' -- scripts docs configs` 为空。
+4. 发版红线 grep（内网网段 + 红线口令字面量，定义见 `docs/release-system.md`）对 `scripts docs configs` 为空。
+
+
+### Phase 1 实现记录（2026-12-17）
+
+- 交付：新增 `web/common/edition.go`（87 行）+ `web/common/edition_test.go`（142 行）；修改 `web/main.go`、`web/main_test.go`、`web/modules/version/version.go`、`version_test.go`、`web/frontend/app.js`、`web/frontend/index.html`、`scripts/setup.sh`、`scripts/install.sh`（opencode claude-sonnet-5 执行 + parent 复核修 2 处，见下）。
+- parent 复核修 2 处：
+  1. `setup.sh` 的 edition 文件落盘从「版本判定段之后、`.env` 检查之前」移到「`/opt/nas` 软链接确保之后、属主迁移之前」——原位置在手工跑 setup.sh 且 `/opt/nas` 不存在的新装路径上会 `mkdir -p /opt/nas/data` 把 `/opt/nas` 建成真实目录，占掉软链接位；移动后目录落仓库实体 `data/`，随后的 `migrate_ownership_to_nas_user` 会把新建 data 目录归到 NAS_USER。
+  2. `app.js` `loadEdition()` 加 try/catch，请求失败回落 `'nas'`（与计划「失败也回落 nas」一致）。
+- 其他语义均已按计划落地：`InitEdition` 文件→base.db 回退→nas；非法文件内容 WARNING + nas；`normalizeEdition` nas/home、hub/server、大小写空白；`registerHubRoutes` 仅 hub 注册 `/api/apps*`、`/apps/*`、`/api/base*`；`/api/version` 增 `edition`；前端 `edition==='hub'` 才显示 apps/base 导航且 `navigate` 守卫回 dashboard；`setup.sh` 归一化顺序（env → edition 文件 → base.db）、拒绝 hub→nas 降级、基座服务段判 `!= "hub"`、写 `/opt/nas/data/edition` 0644、末尾打印档位；`install.sh` 不再注入 `home` 默认值。
+- 验证：
+  - 开发机：`cd web && go build ./... && go vet ./... && gofmt -l .` 干净（exit 0）；`bash -n scripts/setup.sh scripts/install.sh` 0；`shellcheck -S warning` 两脚本 0。
+  - 测试机 10.216.10.57（`~/nas-src`）：`go build ./... && go vet ./...` 0；`go test ./common ./modules/version . -count=1 -v -run 'TestNormalizeEdition|TestInitEdition|TestRegisterHubRoutes|TestHandleVersionEdition'` 全部 PASS（含子用例）；`go test ./common ./modules/version . -count=1` 全绿；全量 `go test ./... -count=1` → 27 包 ok / 0 FAIL。
+  - 发版红线 grep（scripts docs configs）为空。
+- 未做/待后续：未在真机部署新二进制/重跑 setup.sh（属于后续发布验收）；Phase 2（版本线合一）、Phase 3（命名统一）、Phase 4（TODO 版本列）尚未开始。

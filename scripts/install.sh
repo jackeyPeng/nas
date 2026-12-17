@@ -12,6 +12,8 @@
 # 注意: NAS_PASS 走 `env NAS_PASS=... bash` 透传（curl|bash 管道下 env 直接可见，
 #       不需要 sudo），否则脚本读不到密码会进入交互分支（非 TTY 下报 stty ioctl 错误）。
 # 仍兼容 root 直跑（如 sudo bash install.sh）：特权命令自动降级为无 sudo 前缀直执行。
+# 版本档位: NAS_EDITION=nas|hub（纯NAS版/家庭数字中心版，旧值 home|server
+#       仍兼容）。不传时留空，交给 setup.sh 按文件/base.db 自行判定。
 # ═══════════════════════════════════════════════════════════════
 set -euo pipefail
 
@@ -300,7 +302,7 @@ if [ "$REPO_ENV_EXISTED" = true ]; then
 else
     SETUP_FRESH=true
 fi
-if $SUDO env NAS_USER="$NAS_USER" FRESH_INSTALL="$SETUP_FRESH" NAS_EDITION="${NAS_EDITION:-home}" bash "$INSTALL_DIR/scripts/setup.sh" > "$SETUP_LOG" 2>&1; then
+if $SUDO env NAS_USER="$NAS_USER" FRESH_INSTALL="$SETUP_FRESH" NAS_EDITION="${NAS_EDITION:-}" bash "$INSTALL_DIR/scripts/setup.sh" > "$SETUP_LOG" 2>&1; then
     SETUP_OK=true
 else
     SETUP_OK=false

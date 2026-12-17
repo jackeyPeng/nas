@@ -282,6 +282,8 @@ function nasPanel() {
         // System settings (new unified)
         // 组件版本（系统详情页）
         components: { items: [], panel: null },
+        // 版本档位（纯NAS版 nas / 家庭数字中心版 hub）：决定 apps/base 导航入口是否显示
+        edition: '',
         noticeSections: [],
         componentCategories: ['文件共享', '对象存储', '网页管理', '系统防护', '存储管理', '运行环境'],
         // 硬件档案（系统详情页）
@@ -375,6 +377,9 @@ function nasPanel() {
         notifConfirm: { show: false, action: null, confirmWordInput: '', submitting: false },
 
         init() {
+            // 版本档位无条件拉一次（/api/version 无鉴权，未登录也能拿到），
+            // 决定 apps/base 导航入口是否显示。
+            this.loadEdition();
             if (this.token) {
                 this.navigate('dashboard');
             }
@@ -769,6 +774,11 @@ function nasPanel() {
         },
 
         navigate(page) {
+            // 纯NAS版不注册 apps/base 的后端路由，入口不可达时兜底回 dashboard
+            // （与 index.html 导航项 x-show="edition === 'hub'" 同一口径）。
+            if ((page === 'apps' || page === 'base') && this.edition !== 'hub') {
+                page = 'dashboard';
+            }
             if (this.page === 'vault' && page !== 'vault') this.vaultLock();
             if (this.page === 'ai' && page !== 'ai') this.stopTaskJobsPolling();
             this.page = page;
@@ -2942,6 +2952,17 @@ function nasPanel() {
             const data = await this.api('/system/components');
             if (data && data.components) {
                 this.components = { items: data.components, panel: data.panel };
+            }
+        },
+
+        // 拉取版本档位（纯NAS版 nas / 家庭数字中心版 hub），失败也回落 'nas'
+        // （最小权限兜底，与后端 common.CurrentEdition 零值语义一致）。
+        async loadEdition() {
+            try {
+                const v = await this.api('/version');
+                this.edition = (v && v.edition) || 'nas';
+            } catch (e) {
+                this.edition = 'nas';
             }
         },
 

@@ -231,3 +231,37 @@ func TestInitAndRouteModuleSDK_NoopMigrationRunsThenInitThenRoutes(t *testing.T)
 		t.Error("Routes() was not called after successful migration+init")
 	}
 }
+
+// TestRegisterHubRoutes 验证 registerHubRoutes 按档位裁剪 apps/base 路由：
+// 纯NAS版（EditionNAS）下 /api/apps*、/apps/*、/api/base* 均未注册
+// （mux.Handler 返回的 pattern 为空字符串），家庭数字中心版（EditionHub）
+// 下均已注册（pattern 非空）。只断言路由表是否挂上，不实际调用 handler
+// （handler 依赖 apps/base 的 db 单例，未 InitApps/InitBase 时调用会
+// panic，这里不需要也不应该跑到那一步）。
+func TestRegisterHubRoutes(t *testing.T) {
+	paths := []string{"/api/apps", "/api/apps/demo", "/api/base", "/apps/demo/"}
+
+	t.Run("nas 档位不注册", func(t *testing.T) {
+		mux := http.NewServeMux()
+		registerHubRoutes(mux, common.EditionNAS)
+		for _, p := range paths {
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			_, pattern := mux.Handler(req)
+			if pattern != "" {
+				t.Errorf("nas 档位下 %s 的 pattern = %q，want 空（未注册）", p, pattern)
+			}
+		}
+	})
+
+	t.Run("hub 档位注册", func(t *testing.T) {
+		mux := http.NewServeMux()
+		registerHubRoutes(mux, common.EditionHub)
+		for _, p := range paths {
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			_, pattern := mux.Handler(req)
+			if pattern == "" {
+				t.Errorf("hub 档位下 %s 的 pattern 为空，want 已注册", p)
+			}
+		}
+	})
+}

@@ -257,10 +257,10 @@
                 </li>
                 <template x-if="navGroup === 'toolbox'">
                     <div>
-                        <li :class="{active: page === 'apps'}" @click="navigate('apps')">
+                        <li x-show="edition === 'hub'" :class="{active: page === 'apps'}" @click="navigate('apps')">
                             <span style="margin-left:var(--sp-5)">🧩</span> <span x-text="$t('nav.apps')"></span>
                         </li>
-                        <li :class="{active: page === 'base'}" @click="navigate('base')">
+                        <li x-show="edition === 'hub'" :class="{active: page === 'base'}" @click="navigate('base')">
                             <span style="margin-left:var(--sp-5)">🏗️</span> <span x-text="$t('nav.base')"></span>
                         </li>
                         <li :class="{active: page === 'vault'}" @click="navigate('vault')">

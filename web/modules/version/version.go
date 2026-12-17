@@ -35,6 +35,9 @@ type VersionInfo struct {
 	GoVersion      string `json:"go_version"`
 	OS             string `json:"os"`
 	Arch           string `json:"arch"`
+	// Edition 是版本档位（纯NAS版 "nas" / 家庭数字中心版 "hub"），供前端
+	// 决定是否显示 apps/base 导航入口（common.CurrentEdition 零值视为 nas）。
+	Edition string `json:"edition"`
 }
 
 // Component represents one software component's version info
@@ -62,6 +65,7 @@ func handleVersion(w http.ResponseWriter, r *http.Request) {
 		GoVersion:      runtime.Version(),
 		OS:             runtime.GOOS,
 		Arch:           runtime.GOARCH,
+		Edition:        string(common.CurrentEdition()),
 	}
 	common.JSONResponse(w, info)
 }
