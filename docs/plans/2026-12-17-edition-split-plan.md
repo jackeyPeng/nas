@@ -126,3 +126,16 @@ func normalizeEdition(raw string) (Edition, bool) // 去空白+小写；nas|home
   - 测试机 `<测试机>`（`<测试机源码目录>`）：`go build ./... && go vet ./...` 0；`go test ./common ./modules/version . -count=1 -v -run 'TestNormalizeEdition|TestInitEdition|TestRegisterHubRoutes|TestHandleVersionEdition'` 全部 PASS（含子用例）；`go test ./common ./modules/version . -count=1` 全绿；全量 `go test ./... -count=1` → 27 包 ok / 0 FAIL。
   - 发版红线 grep（scripts docs configs）为空。
 - 未做/待后续：未在真机部署新二进制/重跑 setup.sh（属于后续发布验收）；Phase 2（版本线合一）、Phase 3（命名统一）、Phase 4（TODO 版本列）尚未开始。
+
+
+### Phase 1 真机部署验证（2026-12-17，两台测试机重置后）
+
+- 重置确认：两台均无 /opt/nas、~/soft/nas、/data、nas-panel 单元，4×50G 盘无签名。
+- 构建部署：`VERSION=$(git describe --tags) bash scripts/build.sh`（`v1.5.0-beta.3-36-ge055910`，git_commit=e055910）；两台 `install.sh` 预置 .env（随机面板密码，凭据入本地 vault）后 `INSTALL-EXIT=0`；`.57` = `NAS_EDITION=nas`（纯NAS版）、`.48` = `NAS_EDITION=hub`（家庭数字中心版）。
+- 版本/路由断言：
+  - 纯NAS版：`/api/version.edition=nas`、`<dataDir>/edition=nas`、无 apps.db/base.db、`/api/apps` `/api/base` `/apps/demo/` 全 404、基座包未装；注册表 41 项。
+  - 家庭数字中心版：`edition=hub`、edition=hub、apps.db/base.db 存在、三路由 401（已注册需鉴权）、PG18/Valkey8/Mosquitto 已装 enabled/active；注册表 44 项（41 静态 + 3 条基座服务健康动态行，由 base 健康轮询器每 60s 推送，面板重启后首轮 tick 前为 41，属预期）。
+- 本地 Chrome 实测：纯NAS版登录后侧栏无应用中心/基座服务（`display:none`；强制 `navigate('apps')` 兜回 dashboard）；家庭数字中心版两项可见，应用中心页与基座服务页（三组件运行中就绪）正常渲染。
+- 存储池：`.57` merge 4 盘 200G LVM+XFS，`.48` raid1 2 盘 50G mdadm+XFS；均 `/data/nas1` 挂载成功。
+- 验收套件（skill `acceptance-suite.sh`）：首轮两台均 44 PASS / 1 FAIL `merge-restore-源清理`（根因：池根 root:root 时回收站嵌套删除 sudo mkdir -p 建出的 `.recycle/<actor>/...` 只有叶子目录归属 actor，父目录 root:root，合并恢复清理空源目录 EACCES → 遗留空目录）。修复 `e055910`（`mkdirRecycleDir` 把 `.recycle/<actor>` 到叶子的祖先链逐级 chmod 700+chown actor；新增 `recycleActorRoot` 与单测），重换二进制并清残留后重跑：两台 **45 PASS / 0 FAIL**；`go test ./... -count=1` 27 包 ok / 0 FAIL。
+- 备注：家庭数字中心版注册表断言需跑套件前等一个基座健康轮询周期（或先把 `/api/base` 拉一次后等 tick），否则 total=41 触发 `registry-all-pass` 假 FAIL；`EXPECT_TOTAL` 按版本取 41（纯NAS版）/ 44（家庭数字中心版）。
