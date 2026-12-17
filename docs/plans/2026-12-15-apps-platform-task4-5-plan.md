@@ -36,7 +36,7 @@
 - 状态变更只允许走 `ValidateOperationTransition`；非法转换返回 `ErrorCodeInvalidTransition`，不得部分写入。
 - `modules/apps/platform` 不得 import 任何其它业务模块（当前 `arch_boundary_test.go` 规则 1-4 覆盖；若必须新增跨模块依赖，先改白名单并过 review）。
 - 现有 `/api/apps` 的状态码与字段不得改变（前端 `apps.js` 依赖）。
-- 开发机不执行项目代码：本计划所有 `go test`/`go build` 在测试机（10.216.10.57 / 10.216.10.48，`~/nas-src` + `~/toolchain/golang`）上跑；开发机只做 `gofmt -l`、静态阅读与 git 操作。
+- 开发机不执行项目代码：本计划所有 `go test`/`go build` 在测试机（<测试机> / <测试机>，`<测试机源码目录>` + `~/toolchain/golang`）上跑；开发机只做 `gofmt -l`、静态阅读与 git 操作。
 - 每个 Task 结束提交一次，提交信息用 `feat(apps-platform): ...`。
 
 ---
@@ -115,7 +115,7 @@ func TestGrantDiffFlagsEscalation(t *testing.T) {
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run（测试机）: `cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -run 'TestNormalizeRequested|TestGrantDigest|TestGrantDiff' -v`
+Run（测试机）: `cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -run 'TestNormalizeRequested|TestGrantDigest|TestGrantDiff' -v`
 Expected: FAIL —— `undefined: NormalizeRequested`、`undefined: GrantDigest`、`undefined: GrantDiff`
 
 - [ ] **Step 3: 实现最小版本**
@@ -243,7 +243,7 @@ func diffTopics(next, prev []string) []string { return diffPaths(next, prev) }
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run（测试机）: `cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -count=1 -v`
+Run（测试机）: `cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -count=1 -v`
 Expected: PASS（含既有 TestRegistry* 等）
 
 - [ ] **Step 5: 提交**
@@ -409,7 +409,7 @@ func TestTransitionToFailedRecordsErrorCode(t *testing.T) {
 
 - [ ] **Step 2: 跑测试确认失败**
 
-Run（测试机）: `cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -run 'TestExecute|TestTransition' -v`
+Run（测试机）: `cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -run 'TestExecute|TestTransition' -v`
 Expected: FAIL —— `undefined: NewOrchestrator`、`undefined: OperationRequest`
 
 - [ ] **Step 3: 实现最小版本**
@@ -561,7 +561,7 @@ func errorCodeOf(err error) ErrorCode {
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run（测试机）: `cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -count=1`
+Run（测试机）: `cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps/platform -count=1`
 Expected: PASS（新老用例全绿）
 
 - [ ] **Step 5: 提交**
@@ -590,12 +590,12 @@ git commit -m "feat(apps-platform): Orchestrator 状态机与 app_operations 持
 1. 测试机：`go build ./... && go vet ./... && go test ./... -count=1` 全绿（两台机器结果一致）
 2. 开发机：`gofmt -l web` 无输出；`git status` 干净
 3. `go test ./... -run TestArchBoundaries` 通过（`modules/apps/platform` 仍未跨模块 import）
-4. 发布红线：`grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|nas123456" web/modules/apps` 为空
+4. 发布红线：`grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|<红线口令>" web/modules/apps` 为空
 5. i18n 无变化时 `check-i18n.py` 仍为 zh-CN/en-US 1532 keys
 
 ## 执行方式
 
-- 本计划的编码一律派给 opencode（`opencode run "<Task N 全文>"`，工作目录 `/home/jacky/soft/nas`），我只做派发、复核 diff、在测试机跑门禁、提交。
+- 本计划的编码一律派给 opencode（`opencode run "<Task N 全文>"`，工作目录 `<仓库>`），我只做派发、复核 diff、在测试机跑门禁、提交。
 - 每个 Task 一次派发 + 一次复核；Task 4 与 Task 5 有依赖（5 用 4 的 `GrantDigest`），必须串行。
 - 若 Task 5 的 `Execute` 在真实 Runtime 接入后发现状态序列需要调整（例如要先 `prepared` 才 `permission_pending`），改 `ValidateOperationTransition` 前先补一个失败的转换测试。
 
@@ -605,7 +605,7 @@ git commit -m "feat(apps-platform): Orchestrator 状态机与 app_operations 持
 
 - 交付：`web/modules/apps/platform/grant.go`（130 行）+ `grant_test.go`（52 行），由 opencode 执行、人工复核 diff、测试机验证。
 - 偏离计划一处（已回写本文档）：`type GrantDiff` 与 `func GrantDiff` 同包同名，Go 不允许 —— 结构体改名 `GrantDiffResult`，函数与字段语义不变。计划原文的这处冲突由执行方发现并说明理由，人工确认采纳。
-- 验证（测试机 10.216.10.57，仓库 `~/nas-src`，go1.27.5）：
+- 验证（测试机 <测试机>，仓库 `<测试机源码目录>`，go1.27.5）：
   - `go vet ./modules/apps/platform` → 通过
   - `go test ./modules/apps/platform -count=1` → `ok nas-panel/modules/apps/platform 0.012s`（含既有 schema/types/registry 用例）
   - `go test ./modules/apps/platform -run 'TestNormalizeRequested|TestGrantDigest|TestGrantDiff' -v` → 三条全部 PASS
@@ -618,7 +618,7 @@ git commit -m "feat(apps-platform): Orchestrator 状态机与 app_operations 持
 - 与计划的两处必要修整（均不改语义，记录在此以免后续误读）：
   1. 测试替身改名 `orchestratorFakeProvider`/`orchestratorFakeRuntime`——同包已有 `registry_test.go` 的 `fakeProvider`/`fakeRuntime`，同名会重复声明。
   2. `Execute` 按计划调用 `provider.Resolve → runtime.Prepare → runtime.Start`，`recordFailure` 用 upsert（注册表解析失败时也可能没有初始行）。
-- 验证（测试机 10.216.10.57）：
+- 验证（测试机 <测试机>）：
   - `go vet ./modules/apps/platform` → 通过
   - `go test ./modules/apps/platform -count=1` → `ok nas-panel/modules/apps/platform 0.020s`（新旧用例全绿）
   - 单跑 `TestExecuteWalksThroughStatesAndPersistsDigest` → PASS（覆盖 resolved→health 全链 + `grant_digest` 落库一致性）
@@ -641,10 +641,10 @@ Task 6 的目标是"把现有托管包装载迁到 managed-package + native-syst
 
 | 机器 | go build | go vet | go test ./... -count=1 | ok 包数 | FAIL 包数 |
 |---|---|---|---|---|---|
-| 10.216.10.57 | 0 | 0 | 0 | 27 | 0 |
-| 10.216.10.48 | 0 | 0 | 0 | 27 | 0 |
+| <测试机> | 0 | 0 | 0 | 27 | 0 |
+| <测试机> | 0 | 0 | 0 | 27 | 0 |
 
-两台机器结果一致，全部 27 个测试包通过、无失败、无跳过。这同时说明 10.216.10.48 之前那条 `TestHandlePoolDeleteRejectsUnmatchedLivePool`（宿主存在真实纳管池导致 500 vs 409）已被 `5a31a88` 修好——6a-6d 的改动都应以这张基线为准做前后对比。
+两台机器结果一致，全部 27 个测试包通过、无失败、无跳过。这同时说明 <测试机> 之前那条 `TestHandlePoolDeleteRejectsUnmatchedLivePool`（宿主存在真实纳管池导致 500 vs 409）已被 `5a31a88` 修好——6a-6d 的改动都应以这张基线为准做前后对比。
 
 ## Task 6a: managed-package Provider 适配器
 
@@ -764,7 +764,7 @@ func TestManagedPackageProviderFailsWhenSourceMissing(t *testing.T) {
 
 - [ ] **Step 2: 跑测试确认失败**（测试机）
 
-`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps -run 'TestManagedPackageProvider' -v`
+`cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps -run 'TestManagedPackageProvider' -v`
 Expected: FAIL —— `undefined: NewManagedPackageProvider`、`p.verify undefined`
 
 - [ ] **Step 3: 实现最小版本**
@@ -864,7 +864,7 @@ func sha256Hex(b []byte) string {
 
 - [ ] **Step 4: 跑测试确认通过**（测试机）
 
-`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps -count=1` → 期望全绿（含既有 manifest/package/unit 用例）
+`cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH go test ./modules/apps -count=1` → 期望全绿（含既有 manifest/package/unit 用例）
 
 - [ ] **Step 5: 提交**
 
@@ -886,7 +886,7 @@ func sha256Hex(b []byte) string {
 - 遵守边界：`UnitTemplate`/`UnitName` 留空，unit 命名与渲染留给 6b；`RuntimeKind` 固定 `RuntimeNativeSystemd`。
 - 验证：
   - opencode 侧：`go build ./...` / `go vet ./...` / `gofmt -l web/modules/apps` 全部干净（输出见 `docs/opencode/2026-12-15-managed-package-6a/TASK-REPORT.md`）
-  - 测试机 10.216.10.57：`go vet ./modules/apps` → 0；三条新用例 `TestManagedPackageProviderResolveMapsManifest` / `…RejectsUntrustedSignature` / `…FailsWhenSourceMissing` 全部 PASS；`go test ./modules/apps -count=1` → 0 失败；`go test . -run TestArchBoundaries` → `ok nas-panel 0.018s`
+  - 测试机 <测试机>：`go vet ./modules/apps` → 0；三条新用例 `TestManagedPackageProviderResolveMapsManifest` / `…RejectsUntrustedSignature` / `…FailsWhenSourceMissing` 全部 PASS；`go test ./modules/apps -count=1` → 0 失败；`go test . -run TestArchBoundaries` → `ok nas-panel 0.018s`
   - 尚未跑全仓 `go test ./...`（对比基线 27/0）：留给 6c 接线后一并做，6a 只新增文件不影响其它包
 
 
@@ -975,7 +975,7 @@ func sha256Hex(b []byte) string {
 13. 并发 `Prepare→Start`：8 个 goroutine 各自独立 id 同时跑完，全部成功、handle 表为空、无 panic（`go test` 不带 `-race` 也应跑）。
 
 **运行命令（开发机）：** `cd web && GOSUMDB=off go build ./... && GOSUMDB=off go vet ./... && gofmt -l modules/apps`（无输出）；`go test` 留测试机验证：
-`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH go vet ./modules/apps && go test ./modules/apps ./modules/apps/platform -count=1 && go test . -run TestArchBoundaries`
+`cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH go vet ./modules/apps && go test ./modules/apps ./modules/apps/platform -count=1 && go test . -run TestArchBoundaries`
 
 **Step 提交：** `git add web/modules/apps/native_systemd_runtime.go web/modules/apps/native_systemd_runtime_test.go && git commit -m "feat(apps-platform): 6b native-systemd Runtime 适配器（Prepare handle 表 + Start/Stop/Remove/Health/Upgrade 委托 Executor）"`
 
@@ -998,7 +998,7 @@ func sha256Hex(b []byte) string {
   4. `Health` 探测失败返回 `HealthResult{Healthy: false, Message: "unhealthy"}`（不返回 error、不携带底层错误文本）。
 - 验证：
   - 开发机（opencode）：`cd web && GOSUMDB=off go build ./...` / `go vet ./...` / `gofmt -l modules/apps` 全部无输出 exit 0（输出见 `docs/opencode/2026-12-16-native-systemd-6b/TASK-REPORT.md`）。
-  - 测试机 10.216.10.57（`~/nas-src`，go1.27.5）：`go vet ./modules/apps` → 0；`go test ./modules/apps ./modules/apps/platform -count=1` 全绿；`go test ./modules/apps -run TestNativeSystemdRuntime -v` → 13 组用例全 PASS；`go test . -run TestArchBoundaries` → ok；全量 `go test ./... -count=1` → 27 个包 ok、0 FAIL（与 6a 基线一致）。
+  - 测试机 <测试机>（`<测试机源码目录>`，go1.27.5）：`go vet ./modules/apps` → 0；`go test ./modules/apps ./modules/apps/platform -count=1` 全绿；`go test ./modules/apps -run TestNativeSystemdRuntime -v` → 13 组用例全 PASS；`go test . -run TestArchBoundaries` → ok；全量 `go test ./... -count=1` → 27 个包 ok、0 FAIL（与 6a 基线一致）。
   - `-race` 未跑：本机 `CGO_ENABLED=0`，`go test -race` 报 requires cgo；并发用例 `TestNativeSystemdRuntimeConcurrentPrepareStart`（8 goroutine）在普通模式下通过。
 - 下一任务：6c（`InitApps` 注册 provider/runtime + `Allow(managed-package, native-systemd)`），纯接线、无行为变更。
 
@@ -1037,7 +1037,7 @@ func sha256Hex(b []byte) string {
 5. `TestStagedTarballLoader`：成功返回逐字节一致；缺文件 → error；非法 reference → error。
 6. `TestInstalledSecretFor`：`openAppsDB` 后 `insertInstalledApp` 含 `Secret: "supersecret"` → 返回 `"supersecret"`；未知 id → error；`Secret: ""` → error。
 
-**运行命令（开发机）：** `cd web && GOSUMDB=off go build ./... && GOSUMDB=off go vet ./... && gofmt -l modules/apps`；测试机：`cd ~/nas-src/web && PATH=~/toolchain/golang/bin:$PATH GOSUMDB=off go vet ./modules/apps && go test ./modules/apps ./modules/apps/platform -count=1 && go test . -run TestArchBoundaries`。
+**运行命令（开发机）：** `cd web && GOSUMDB=off go build ./... && GOSUMDB=off go vet ./... && gofmt -l modules/apps`；测试机：`cd <测试机源码目录>/web && PATH=~/toolchain/golang/bin:$PATH GOSUMDB=off go vet ./modules/apps && go test ./modules/apps ./modules/apps/platform -count=1 && go test . -run TestArchBoundaries`。
 
 **Step 提交：** `git add web/modules/apps/lifecycle.go web/modules/apps/platform_registry.go web/modules/apps/platform_registry_test.go && git commit -m "feat(apps-platform): 6c InitApps 注册 managed-package provider + native-systemd runtime 并 Allow"`
 
@@ -1055,5 +1055,5 @@ func sha256Hex(b []byte) string {
 - **6d 前提（尚未实现，6d 必须补）**：`installFromTarball`（手工上传 + 市场安装共用）与升级入口在写 staged tarball 的同时，把 detached 签名原始字节（0600）写入 `stagedSignaturePath(dataDir, id)`；confirm 成功与 delete 清理 staged 包时一并删除该 `.sig` 文件。否则 6d 里 `ManagedPackageProvider.Resolve` 的 loader 会因缺 `.sig` 返回 `prepare_failed`。
 - 验证：
   - 开发机（opencode）：`go build ./...` / `go vet ./...` / `gofmt -l modules/apps` 无输出 exit 0（输出见 `docs/opencode/2026-12-16-platform-registry-6c/TASK-REPORT.md`）。
-  - 测试机 10.216.10.57（`~/nas-src`）：`go vet ./modules/apps` → 0；`go test ./modules/apps ./modules/apps/platform -count=1` 全绿；新增 6 组用例（`TestInitAppsWiresPlatformRegistry`、`TestNewPlatformRegistryRejectsMissingDependencies`、`TestStagedPackageLoader`、`TestStagedSignaturePath`、`TestStagedTarballLoader`、`TestInstalledSecretFor`）全 PASS；`go test . -run TestArchBoundaries` ok；全量 `go test ./... -count=1` → 27 包 ok / 0 FAIL（与基线一致）。
+  - 测试机 <测试机>（`<测试机源码目录>`）：`go vet ./modules/apps` → 0；`go test ./modules/apps ./modules/apps/platform -count=1` 全绿；新增 6 组用例（`TestInitAppsWiresPlatformRegistry`、`TestNewPlatformRegistryRejectsMissingDependencies`、`TestStagedPackageLoader`、`TestStagedSignaturePath`、`TestStagedTarballLoader`、`TestInstalledSecretFor`）全 PASS；`go test . -run TestArchBoundaries` ok；全量 `go test ./... -count=1` → 27 包 ok / 0 FAIL（与基线一致）。
 - 下一任务：6d（`handleInstall`/`handleUpgrade`/`handleAppDelete` 改调 `Orchestrator.Execute`，含上述 `.sig` 暂存前提；有行为变更，必须 6a-6c 全绿（已满足）+ 测试机装/升/删回归通过才做）。

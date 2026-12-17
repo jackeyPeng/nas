@@ -143,23 +143,23 @@ handler、其它 helper、注释均未改动一行。
 ## 5. 命令原样输出与退出码
 
 ```
-$ cd /home/jacky/soft/nas/web && gofmt -l modules/apps/platform_registry.go modules/apps/platform_registry_test.go modules/apps/lifecycle.go
+$ cd <仓库>/web && gofmt -l modules/apps/platform_registry.go modules/apps/platform_registry_test.go modules/apps/lifecycle.go
 (无输出)
 gofmt exit: 0
 
-$ cd /home/jacky/soft/nas/web && GOFLAGS=-mod=mod GOSUMDB=off GOPROXY=off go build ./...
+$ cd <仓库>/web && GOFLAGS=-mod=mod GOSUMDB=off GOPROXY=off go build ./...
 (无输出)
 build exit: 0
 
-$ cd /home/jacky/soft/nas/web && GOFLAGS=-mod=mod GOSUMDB=off GOPROXY=off go vet ./...
+$ cd <仓库>/web && GOFLAGS=-mod=mod GOSUMDB=off GOPROXY=off go vet ./...
 (无输出)
 vet exit: 0
 
-$ cd /home/jacky/soft/nas/web && gofmt -l modules/apps
+$ cd <仓库>/web && gofmt -l modules/apps
 (无输出)
 gofmt -l modules/apps exit: 0
 
-$ grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|nas123456" web/modules/apps/platform_registry.go web/modules/apps/platform_registry_test.go web/modules/apps/lifecycle.go
+$ grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|<红线口令>" web/modules/apps/platform_registry.go web/modules/apps/platform_registry_test.go web/modules/apps/lifecycle.go
 (无匹配)
 grep exit: 1
 ```

@@ -5,7 +5,7 @@
 ## 背景（实测证据）
 
 - 开发机（user `jacky`、无 `/opt/nas/scripts`）：`go test ./...` 全绿。
-- 测试机 10.216.10.57（user `fm`、面板已部署）：4 项失败，且 `modules/backup` 的用例**真跑了** `/opt/nas/scripts/backup-data.sh`，把真实 `/data/nas1` rsync 进临时目录。
+- 测试机 <测试机>（user `fm`、面板已部署）：4 项失败，且 `modules/backup` 的用例**真跑了** `/opt/nas/scripts/backup-data.sh`，把真实 `/data/nas1` rsync 进临时目录。
 - 用 user+mount namespace 把 `/opt/nas`、`/data` 盖成空 tmpfs 后：`modules/apps` 12 项 + `modules/diskmgmt` 6 项 + `modules/filemgmt` 3 项失败（其中 filemgmt 3 项是 namespace 下 euid=0 造成的假阳性，不列入本次范围）。
 
 结论：当前绿灯是宿主状态的产物，不能作为门禁证据。
@@ -31,8 +31,8 @@
 
 ## 验收
 
-- 在 10.216.10.57（user `fm`、面板已部署）以非 root 跑：`go build ./... && go vet ./... && go test ./... -count=1` 全绿。
-- 同样在 10.216.10.48 复核一遍（第二环境，证明可移植）。
+- 在 <测试机>（user `fm`、面板已部署）以非 root 跑：`go build ./... && go vet ./... && go test ./... -count=1` 全绿。
+- 同样在 <测试机> 复核一遍（第二环境，证明可移植）。
 - 开发机不允许跑 `go test`（见 nas-devbox-safety 技能）；只做 `gofmt -l` / `go vet` 之外的静态复核由 parent 在测试机完成。
 
 ## 不在本轮范围

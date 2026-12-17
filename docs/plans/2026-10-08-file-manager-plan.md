@@ -21,7 +21,7 @@
 - i18n:所有前端文案走 `$t('files.*')`,zh-CN.json 先写、en-US.json 同步,`python3 scripts/check-i18n.py` 必须过
 - 提交节奏:每 Task 一个 commit;提交前 `cd web && go build ./... && go test ./modules/filemgmt/ ./modules/diskmgmt/ -count=1`
 - 前端依赖零新增(不引 CDN、不引新 JS 库)
-- 红线:代码/前端/脚本里不得出现真实内网 IP(10.216./10.187./192.168.213.)与真实密码
+- 红线:代码/前端/脚本里不得出现真实内网 IP(<内网网段>)与真实密码
 
 ---
 
@@ -1147,7 +1147,7 @@ git commit -m "feat(filemgmt): 前端文件页 v1 — 浏览/面包屑/下载/�
 - Modify: `docs/nas-product-manual`(文件管理章节,若手册有对应结构)
 
 - [x] **Step 1:** 按 nas-storage-architecture skill 的"更新文档和 KB"清单执行:checklist(含重算统计)+ 产品手册 + CHANGELOG + TODO
-- [x] **Step 2:** 红线 grep:`grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|nas123456" scripts/ configs/ web/frontend/ .env.example` 必须空
+- [x] **Step 2:** 红线 grep:`grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|<红线口令>" scripts/ configs/ web/frontend/ .env.example` 必须空
 - [x] **Step 3:** `cd web && go build ./... && go test ./... -count=1` 全绿(无关包存量失败用 git stash 对照确认后在 commit message 注明)
 - [x] **Step 4:** Commit + tag v1.4.0-beta.17 + push;是否跑 release.sh 由用户拍板(spec §十:M1 完成即可对外宣布)
 - [x] **Step 5:** KB 同步:新文档 kb_write 到 `NAS项目/产品文档/`,CHANGELOG 更新 `NAS项目/CHANGELOG.md`

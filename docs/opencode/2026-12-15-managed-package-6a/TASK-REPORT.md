@@ -45,7 +45,7 @@ Exit code: 0
 ### 发布红线 grep（范围限定新增文件）
 
 ```bash
-grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|nas123456" web/modules/apps/managed_package_provider.go web/modules/apps/managed_package_provider_test.go
+grep -rnE "10\.216\.|10\.187\.|192\.168\.213\.|<红线口令>" web/modules/apps/managed_package_provider.go web/modules/apps/managed_package_provider_test.go
 ```
 无匹配（exit 1）。
 

@@ -29,7 +29,7 @@
 ## 验证证据（两套 shellcheck 版本都过）
 
 - 本机 shellcheck 0.11.0：`shellcheck scripts/*.sh` 无输出、退出码 0
-- 测试机 10.216.10.57 shellcheck 0.10.0（apt）：同样无输出、退出码 0
+- 测试机 <测试机> shellcheck 0.10.0（apt）：同样无输出、退出码 0
   —— 0.10.0 额外报 7 条（SC2015×5 / SC2002×2，0.11 不报），已一并修掉，避免 CI 与开发机版本差异导致门禁抖动
 - `bash -n` 覆盖全部 `scripts/*.sh`：无语法错误
 - `make check-shell` → `✓ Shell 检查通过`；`make check-format` → `✓ gofmt 无差异`

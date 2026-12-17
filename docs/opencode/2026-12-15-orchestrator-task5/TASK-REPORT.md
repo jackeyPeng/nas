@@ -58,14 +58,14 @@ type fakeRuntime  struct{ kind RuntimeKind }
 ### `go build ./...`
 
 ```
-$ cd /home/jacky/soft/nas/web && go build ./...
+$ cd <仓库>/web && go build ./...
 （无输出，exit code 0）
 ```
 
 ### `go vet ./...`
 
 ```
-$ cd /home/jacky/soft/nas/web && go vet ./...
+$ cd <仓库>/web && go vet ./...
 （无输出，exit code 0）
 ```
 
@@ -74,14 +74,14 @@ $ cd /home/jacky/soft/nas/web && go vet ./...
 另外单独针对子包跑了一次确认：
 
 ```
-$ cd /home/jacky/soft/nas/web && go vet ./modules/apps/platform/...
+$ cd <仓库>/web && go vet ./modules/apps/platform/...
 （无输出，exit code 0）
 ```
 
 ### `gofmt -l web/modules/apps/platform`
 
 ```
-$ cd /home/jacky/soft/nas && gofmt -l web/modules/apps/platform
+$ cd <仓库> && gofmt -l web/modules/apps/platform
 （无输出）
 ```
 
@@ -109,10 +109,10 @@ $ cd /home/jacky/soft/nas && gofmt -l web/modules/apps/platform
 ## 父方复核与验证（由父方追加）
 
 - **diff 复核**：`orchestrator.go` 183 行 / `orchestrator_test.go` 136 行；`Execute` 顺序、`transition` 的"先校验后单条 UPDATE"、`recordFailure` 的 upsert、`errorCodeOf` 的脱敏归一均与报告描述一致；未触碰既有文件。
-- **测试机验证**（10.216.10.57，`go1.27.5`，`GOSUMDB=off`，仓库 `~/nas-src`）：
+- **测试机验证**（<测试机>，`go1.27.5`，`GOSUMDB=off`，仓库 `<测试机源码目录>`）：
   - `go vet ./modules/apps/platform` → 通过
   - `go test ./modules/apps/platform -count=1` → `ok nas-panel/modules/apps/platform 0.020s`，无 FAIL 行
   - `go test ./modules/apps/platform -run TestExecuteWalksThroughStatesAndPersistsDigest -v` → PASS（覆盖 resolved→healthy 全链与 `grant_digest` 落库一致性）
-- **未覆盖**：10.216.10.48 未跑本包（该机历史失败点仅在 `diskmgmt` 的宿主真实池用例，与本包无关），下次全量回归一并覆盖。
+- **未覆盖**：<测试机> 未跑本包（该机历史失败点仅在 `diskmgmt` 的宿主真实池用例，与本包无关），下次全量回归一并覆盖。
 - **遗留**：`Orchestrator.newID` 注入点尚未被 `Execute` 消费，Task 6 接真实 Runtime 时决定"使用或删除"。
 - **落盘时序说明**：父方初次检查时本文件尚不存在（父方随即按运行日志重建过一份），opencode 随后在其运行收尾阶段写入本文件；现以本文件（执行方原文）为准，父方重建稿作废，验证结论补记在本节。
