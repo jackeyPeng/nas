@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"nas-panel/common"
 	"nas-panel/modules/apps/platform"
 )
 
@@ -76,10 +75,9 @@ func NewNativeSystemdRuntime(exec Executor, load func(reference string) ([]byte,
 }
 
 // defaultMkdirStorage 是 mkdirStorage 的默认实现：沿用既有 storage 路径
-// 创建方式（common.SudoExec("mkdir","-p",path)，路径恒以 /data/ 开头）。
+// 创建方式（ensureDirFn，见 seams.go；路径恒以 /data/ 开头）。
 func defaultMkdirStorage(path string) error {
-	_, err := common.SudoExec("mkdir", "-p", path)
-	return err
+	return ensureDirFn(path)
 }
 
 func (r *NativeSystemdRuntime) Kind() platform.RuntimeKind {

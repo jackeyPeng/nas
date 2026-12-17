@@ -24,6 +24,12 @@ type recordedCall struct {
 	args []string
 }
 
+// fileWrite 记录一次经由 safeWriteFileFn 的写入：目标路径与写入内容。
+type fileWrite struct {
+	path    string
+	content string
+}
+
 // cmdResponse 是 stubExec 按命令名分发的响应：Out/Err 直接作为 (string, error) 返回。
 // Fn 非 nil 时优先调用 Fn 动态计算响应（用于同一命令名在不同参数下返回不同结果，
 // 如 findmnt 按设备不同返回不同挂载点）。
@@ -42,6 +48,7 @@ type cmdResponse struct {
 type stubExec struct {
 	responses map[string]cmdResponse
 	calls     []recordedCall
+	writes    []fileWrite
 }
 
 func newStubExec(responses map[string]cmdResponse) *stubExec {
@@ -118,9 +125,32 @@ func (s *stubExec) countCalls(name string) int {
 	return n
 }
 
+// writeFile 是 safeWriteFileFn 的替身实现：只记录 (path, content)，不碰真实
+// 文件系统，默认成功（不配置失败响应，调用方如需模拟写失败应直接替换
+// safeWriteFileFn 或用 withStubSafeWriteFile）。
+func (s *stubExec) writeFile(path, content string) error {
+	s.writes = append(s.writes, fileWrite{path: path, content: content})
+	return nil
+}
+
+// writePaths 返回录制的写入序列里每次调用的目标路径，便于断言"写入了哪些
+// 文件"或"从未写入某路径"。
+func (s *stubExec) writePaths() []string {
+	paths := make([]string, 0, len(s.writes))
+	for _, wr := range s.writes {
+		paths = append(paths, wr.path)
+	}
+	return paths
+}
+
 // withStubExec 把 sudoExecFn/sudoOutputFn/execOutputFn 三个 seam 同时指向同一个
 // stubExec（生产代码里三者底层都是"执行命令拿输出"，用例无需关心具体走了
-// common 的哪个包装），返回 stub 供断言；t.Cleanup 还原三个 seam 到调用前的值。
+// common 的哪个包装），同时接管 safeWriteFileFn（2026-12-14 事故：writeFstab
+// 读 fstab 走了 seam，但写回此前仍直接调 common.SafeWriteFile，withStubExec
+// 接管不到，go test 在宿主上真实改写了 /etc/fstab——必须让这个公共测试桩
+// 把"执行命令"和"写文件"两类副作用一起接管，才能保证凡是用 withStubExec
+// 驱动的用例不会漏过任何一类真实宿主副作用）。返回 stub 供断言；t.Cleanup
+// 还原四个 seam 到调用前的值。
 func withStubExec(t *testing.T, responses map[string]cmdResponse) *stubExec {
 	t.Helper()
 	stub := newStubExec(responses)
@@ -128,13 +158,16 @@ func withStubExec(t *testing.T, responses map[string]cmdResponse) *stubExec {
 	origExec := sudoExecFn
 	origOutput := sudoOutputFn
 	origExecOutput := execOutputFn
+	origSafeWriteFile := safeWriteFileFn
 	sudoExecFn = stub.run
 	sudoOutputFn = stub.run
 	execOutputFn = stub.run
+	safeWriteFileFn = stub.writeFile
 	t.Cleanup(func() {
 		sudoExecFn = origExec
 		sudoOutputFn = origOutput
 		execOutputFn = origExecOutput
+		safeWriteFileFn = origSafeWriteFile
 	})
 	return stub
 }

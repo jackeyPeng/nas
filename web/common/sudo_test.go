@@ -24,7 +24,19 @@ import (
 //   cd web && go test ./common/ -v -run TestSudo -tags linux
 // ============================================================
 
+// allowRealSystemT 放行本测试在 go test 进程里真实执行命令/写宿主路径
+// （testguard.go 默认闸门），测试结束自动还原。仅限本文件这类确需验证
+// 真实 sudo/命令通道是否畅通的集成测试，普通单测应改用 seam/替身。
+//
+// 命名避开 testguard.go 里包级变量 allowRealSystem（atomic.Bool）——
+// 同包同名会与其冲突（go vet: redeclared in this block）。
+func allowRealSystemT(t *testing.T) {
+	t.Helper()
+	t.Cleanup(AllowRealSystemForTest())
+}
+
 func TestSudoExec_Echo(t *testing.T) {
+	allowRealSystemT(t)
 	// 最简单的命令验证 sudo 通道畅通
 	out, err := SudoExec("echo", "hello-nas-test")
 	if err != nil {
@@ -36,6 +48,7 @@ func TestSudoExec_Echo(t *testing.T) {
 }
 
 func TestSudoExec_Whoami(t *testing.T) {
+	allowRealSystemT(t)
 	out, err := SudoExec("whoami")
 	if err != nil {
 		t.Skipf("sudo 不可用: %v", err)
@@ -47,6 +60,7 @@ func TestSudoExec_Whoami(t *testing.T) {
 }
 
 func TestSudoOutput_Df(t *testing.T) {
+	allowRealSystemT(t)
 	out, err := SudoOutput("df", "-h", "/")
 	if err != nil {
 		t.Skipf("df 命令不可用: %v", err)
@@ -58,6 +72,7 @@ func TestSudoOutput_Df(t *testing.T) {
 }
 
 func TestSudoExecStdin_Cat(t *testing.T) {
+	allowRealSystemT(t)
 	// 用 cat 验证 stdin 透传；无需真 sudo 语义，仅确认管道正确接线
 	out, err := SudoExecStdin("hello-stdin", "cat")
 	if err != nil {
@@ -69,6 +84,7 @@ func TestSudoExecStdin_Cat(t *testing.T) {
 }
 
 func TestSudoExecStdin_MultiLine(t *testing.T) {
+	allowRealSystemT(t)
 	// chpasswd 等命令会收到 "user:pass\n" 这类多行输入，确认换行不被截断
 	out, err := SudoExecStdin("line1\nline2\n", "cat")
 	if err != nil {
@@ -81,6 +97,7 @@ func TestSudoExecStdin_MultiLine(t *testing.T) {
 }
 
 func TestExec_Echo(t *testing.T) {
+	allowRealSystemT(t)
 	out, err := Exec("echo", "test-no-sudo")
 	if err != nil {
 		t.Fatalf("Exec(echo) failed: %v", err)
@@ -91,6 +108,7 @@ func TestExec_Echo(t *testing.T) {
 }
 
 func TestExec_Whoami(t *testing.T) {
+	allowRealSystemT(t)
 	out, err := Exec("whoami")
 	if err != nil {
 		t.Fatalf("Exec(whoami) failed: %v", err)
@@ -103,6 +121,7 @@ func TestExec_Whoami(t *testing.T) {
 }
 
 func TestExecOutput_Echo(t *testing.T) {
+	allowRealSystemT(t)
 	out, err := ExecOutput("echo", "test-output-mode")
 	if err != nil {
 		t.Fatalf("ExecOutput(echo) failed: %v", err)

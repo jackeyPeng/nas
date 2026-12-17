@@ -552,7 +552,7 @@ func provisionApp(exec Executor, id string, pkg *AppPackage, port int, secret st
 	// manifest.go 校验），chown 给应用用户则经 ChownApp（M1-6b：裸
 	// chown *:* 任意路径是 root-equivalent，不进白名单）。
 	for _, p := range pkg.Manifest.Permissions.Storage {
-		if _, err := common.SudoExec("mkdir", "-p", p); err != nil {
+		if err := ensureDirFn(p); err != nil {
 			return fmt.Errorf("创建 storage 路径 %s 失败: %w", p, err)
 		}
 		if err := exec.ChownApp(id, p); err != nil {
@@ -958,7 +958,7 @@ func upgradeApp(exec Executor, id string, old installedApp, newPkg *AppPackage) 
 	}
 	dataDir := appDataDir(id)
 	for _, p := range newPkg.Manifest.Permissions.Storage {
-		if _, err := common.SudoExec("mkdir", "-p", p); err != nil {
+		if err := ensureDirFn(p); err != nil {
 			return rollback(fmt.Errorf("创建 storage 路径 %s 失败: %w", p, err))
 		}
 		if err := exec.ChownApp(id, p); err != nil {

@@ -315,8 +315,8 @@ func executeCreateFolder(op PendingOp) error {
 // ensureFolderUser 幂等创建文件夹专属系统用户/组（用于 SMB force user 文件级隔离）。
 // 用户/组已存在时 groupadd -f / useradd 会返回非零，忽略即可。
 func ensureFolderUser(name string) {
-	common.SudoExec("groupadd", "-f", name)
-	common.SudoExec("useradd", "-M", "-s", "/usr/sbin/nologin", "-g", name, name)
+	sudoExecFn("groupadd", "-f", name)
+	sudoExecFn("useradd", "-M", "-s", "/usr/sbin/nologin", "-g", name, name)
 }
 
 // executeUpdateFolder updates permissions.
@@ -431,16 +431,16 @@ func executeDeleteFolder(op PendingOp) error {
 	path = cleaned
 
 	// Remove Samba share
-	smbConf, _ := common.SudoOutput("cat", "/etc/samba/smb.conf")
+	smbConf, _ := sudoOutputFn("cat", "/etc/samba/smb.conf")
 	if smbConf != "" {
 		newConf := removeSambaShare(smbConf, op.FolderName)
 		if newConf != smbConf {
-			common.SafeWriteFile("/etc/samba/smb.conf", newConf)
+			safeWriteFileFn("/etc/samba/smb.conf", newConf)
 		}
 	}
 
 	// Remove NFS export
-	exportsData, _ := common.SudoOutput("cat", "/etc/exports")
+	exportsData, _ := sudoOutputFn("cat", "/etc/exports")
 	if exportsData != "" {
 		var newLines []string
 		for _, line := range strings.Split(exportsData, "\n") {
@@ -450,8 +450,8 @@ func executeDeleteFolder(op PendingOp) error {
 			}
 			newLines = append(newLines, line)
 		}
-		common.SafeWriteFile("/etc/exports", strings.Join(newLines, "\n"))
-		common.SudoExec("exportfs", "-a")
+		safeWriteFileFn("/etc/exports", strings.Join(newLines, "\n"))
+		sudoExecFn("exportfs", "-a")
 	}
 
 	// 批次5-item5 修复：此前删除文件夹只做 rm -rf + RemoveFolderMeta，从未

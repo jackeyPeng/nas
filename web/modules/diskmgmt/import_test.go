@@ -461,3 +461,47 @@ func TestHandleImportPool_SucceedsForLegitimateImportableVG(t *testing.T) {
 		t.Error("合法场景应执行 mount")
 	}
 }
+
+// TestWriteFstabUsesSeamsAndNeverTouchesHost 是 2026-12-14 事故的核心回归
+// 测试：writeFstab 此前直接调用 common.SudoOutput("cat", "/etc/fstab") +
+// common.SafeWriteFile("/etc/fstab", ...)，withStubExec 接管不到这两处
+// 调用，go test 在宿主上真实读取/改写了 /etc/fstab。现在 writeFstab 必须
+// 全程只经由 sudoOutputFn/safeWriteFileFn 两个 seam 操作 fstab，在
+// withStubExec 之下调用它不应产生任何真实宿主副作用：
+//  1. 返回值为 nil（stub 对未配置的命令默认放行、写入默认成功）；
+//  2. stub 收到过一次 cat /etc/fstab 调用（证明读路径确实走了 seam，
+//     而不是跳过读取直接拼内容）；
+//  3. stub 恰好记录了一次写入，路径为 "/etc/fstab"，内容包含按 UUID/
+//     挂载点/文件系统类型拼出的目标行（证明写路径也走了 seam，且写入
+//     内容符合预期格式，而不是写到了别的路径或内容对不上）；
+//  4. 没有调用任何 mkdir/mount 等无关命令（writeFstab 本身只应该读写
+//     fstab，不应该触发其他系统变更）。
+func TestWriteFstabUsesSeamsAndNeverTouchesHost(t *testing.T) {
+	stub := withStubExec(t, map[string]cmdResponse{})
+
+	err := writeFstab("11111111-2222-3333-4444-555555555555", "/data/nas1", "xfs")
+	if err != nil {
+		t.Fatalf("writeFstab 走 seam 时不应返回错误，got %v", err)
+	}
+	if stub.countCalls("cat") != 1 {
+		t.Errorf("应恰好执行一次 cat /etc/fstab，got %d 次; calls=%v", stub.countCalls("cat"), stub.calledNames())
+	}
+	if !stub.wasCalledWith("cat", "/etc/fstab") {
+		t.Error("应执行 cat /etc/fstab 读取既有内容")
+	}
+	if len(stub.writes) != 1 {
+		t.Fatalf("应恰好写入一次，got %d 次写入: %v", len(stub.writes), stub.writes)
+	}
+	if stub.writes[0].path != "/etc/fstab" {
+		t.Errorf("写入路径 = %q, want /etc/fstab", stub.writes[0].path)
+	}
+	wantLine := "UUID=11111111-2222-3333-4444-555555555555 /data/nas1 xfs defaults,prjquota 0 2"
+	if !strings.Contains(stub.writes[0].content, wantLine) {
+		t.Errorf("写入内容 = %q, want 包含 %q", stub.writes[0].content, wantLine)
+	}
+	for _, name := range []string{"mkdir", "mount"} {
+		if stub.countCalls(name) != 0 {
+			t.Errorf("writeFstab 不应触发 %s，got %d 次", name, stub.countCalls(name))
+		}
+	}
+}

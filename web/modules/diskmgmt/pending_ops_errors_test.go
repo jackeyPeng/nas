@@ -14,6 +14,11 @@ import (
 // results 里出现 "✗ ..." 且包含真实错误原因，不能假装成功。
 // ═══════════════════════════════════════════════════════════
 
+// withStubSudoExecFail 让名为 failCmd 的命令返回 errMsg，其它命令一律
+// 假装成功（"", nil）。不委托回原 sudoExecFn——此前委托回去的是
+// common.SudoExec，会在测试机上真实执行 sudo mkdir/chown/useradd 等命令，
+// 碰到宿主系统（testguard.go 硬闸拦下后则表现为该命令本身意外失败，同样
+// 不是测试想验证的行为）。
 func withStubSudoExecFail(t *testing.T, failCmd string, errMsg string) {
 	t.Helper()
 	orig := sudoExecFn
@@ -21,7 +26,7 @@ func withStubSudoExecFail(t *testing.T, failCmd string, errMsg string) {
 		if name == failCmd {
 			return "", fmt.Errorf("%s", errMsg)
 		}
-		return orig(name, args...)
+		return "", nil
 	}
 	t.Cleanup(func() { sudoExecFn = orig })
 }
@@ -243,12 +248,19 @@ func TestApplyPendingOps_SecondApply_DoesNotReexecuteSucceededOp(t *testing.T) {
 	// 第一轮：mkdir 对 retry2 失败，对 ok2 成功。用显式 save/restore 而非
 	// withStubSudoExecFail（它的 t.Cleanup 要等整个测试结束才执行，第一轮
 	// 结束后必须立刻恢复成"成功"桩，否则第二轮会继续调用第一轮的失败桩）。
+	// t.Cleanup 紧跟 save 注册（而不是等到第二轮重新赋值时才注册）：若第
+	// 一轮中途 t.Fatalf，runtime.Goexit 会跳过后面注册 cleanup 的代码，
+	// sudoExecFn 就会带着第一轮的桩泄漏给同一测试二进制里的后续测试。
 	realSudoExecFn := sudoExecFn
+	t.Cleanup(func() { sudoExecFn = realSudoExecFn })
+	// 两轮都不委托回 realSudoExecFn（= common.SudoExec）：那会在测试机上
+	// 真实执行 sudo mkdir/chown 等命令，碰到宿主系统（testguard.go 硬闸
+	// 拦下后则表现为命令本身意外失败）。非 mkdir 的命令一律假装成功。
 	sudoExecFn = func(name string, args ...string) (string, error) {
 		if name == "mkdir" {
 			return "", fmt.Errorf("mkdir: 磁盘已满")
 		}
-		return realSudoExecFn(name, args...)
+		return "", nil
 	}
 	if err := AddPendingOp(PendingOp{
 		Action: "create", FolderName: "retry2", FolderPath: "/data/poolX/retry2",
@@ -265,16 +277,15 @@ func TestApplyPendingOps_SecondApply_DoesNotReexecuteSucceededOp(t *testing.T) {
 		t.Fatalf("第一轮后应只剩 1 条（retry2），got %d", n)
 	}
 
-	// 第二轮：mkdir 恢复成功（委托回真实实现），统计调用次数以确认 update
-	// 分支（已成功过的那条）不会被再次执行。
+	// 第二轮：mkdir 恢复成功，统计调用次数以确认 update 分支（已成功过的
+	// 那条）不会被再次执行。
 	mkdirCalls := 0
 	sudoExecFn = func(name string, args ...string) (string, error) {
 		if name == "mkdir" {
 			mkdirCalls++
 		}
-		return realSudoExecFn(name, args...)
+		return "", nil
 	}
-	t.Cleanup(func() { sudoExecFn = realSudoExecFn })
 
 	results, err := ApplyPendingOps(newApplyRequest(t))
 	if err != nil {

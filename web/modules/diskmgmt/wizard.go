@@ -154,7 +154,7 @@ func writeFstab(uuid, mountPoint, fstype string) error {
 		return fmt.Errorf("UUID 为空（blkid 未能读取设备 UUID）")
 	}
 	fstabLine := fmt.Sprintf("UUID=%s %s %s %s 0 2\n", uuid, mountPoint, fstype, fstabOptions(fstype))
-	data, err := common.SudoOutput("cat", "/etc/fstab")
+	data, err := sudoOutputFn("cat", "/etc/fstab")
 	if err != nil {
 		return fmt.Errorf("读取 /etc/fstab 失败: %w", err)
 	}
@@ -192,7 +192,7 @@ func writeFstab(uuid, mountPoint, fstype string) error {
 	}
 	newContent := strings.Join(newLines, "\n")
 	if newContent != content {
-		if err := common.SafeWriteFile("/etc/fstab", newContent); err != nil {
+		if err := safeWriteFileFn("/etc/fstab", newContent); err != nil {
 			return fmt.Errorf("写入 /etc/fstab 失败: %w", err)
 		}
 	}

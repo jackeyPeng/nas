@@ -57,6 +57,16 @@ func setupLifecycleTest(t *testing.T) (*http.ServeMux, *fakeExecutor) {
 	fe.fsRoot = t.TempDir()
 	reg = &registry{db: db, dataDir: t.TempDir(), executor: fe}
 
+	// storage 路径的 mkdir -p 绕过 Executor 直接走 common.SudoExec（见
+	// seams.go 注释），测试机非 root、无 sudo，真实调用会被
+	// common/testguard.go 的硬闸拦下返回错误，导致 confirm/upgrade 在
+	// mkdir 这一步就提前失败。这里注入空操作替身：manifest 声明的
+	// storage 路径本就不是 fakeExecutor 断言的对象（断言靠 calls 里的
+	// ChownApp 记录），跳过真实 mkdir 不影响任何既有断言。
+	origEnsureDirFn := ensureDirFn
+	ensureDirFn = func(string) error { return nil }
+	t.Cleanup(func() { ensureDirFn = origEnsureDirFn })
+
 	// 默认把信任锚设为测试密钥对公钥：绝大多数测试断言"合法签名应被接受"，
 	// 需要 resolveTrustedPublicKey 返回一个与 buildSignedPackage 签名用的
 	// 私钥配对的公钥。显式测试 fail-closed/开发密钥被拒的场景会自行调用

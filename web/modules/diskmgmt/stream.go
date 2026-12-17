@@ -284,7 +284,7 @@ func checkExecError(w http.ResponseWriter, stepName, output string, err error) b
 // 才能读超级块，writeFstab 失败必须显式报给 SSE 并中止——不能像此前那样吞错后
 // 仍对外报"挂载并配置成功"）。devPath 是分区/LV/md 设备路径。返回 true 表示应中止。
 func mountAndWriteFstab(w http.ResponseWriter, stepName, devPath, mountPoint string) bool {
-	uuidOut, _ := common.SudoOutput("blkid", "-s", "UUID", "-o", "value", devPath)
+	uuidOut, _ := sudoOutputFn("blkid", "-s", "UUID", "-o", "value", devPath)
 	if err := writeFstab(strings.TrimSpace(uuidOut), mountPoint, "xfs"); err != nil {
 		stepError(w, stepName, "写入 fstab 失败: "+err.Error())
 		return true

@@ -10,6 +10,9 @@ import (
 
 // SudoExec runs a command with sudo prefix and returns output
 func SudoExec(name string, args ...string) (string, error) {
+	if err := denyRealCommand(name); err != nil {
+		return "", err
+	}
 	cmdArgs := append([]string{name}, args...)
 	out, err := exec.Command("sudo", cmdArgs...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
@@ -17,6 +20,9 @@ func SudoExec(name string, args ...string) (string, error) {
 
 // SudoOutput runs a command with sudo prefix and returns output (Output mode)
 func SudoOutput(name string, args ...string) (string, error) {
+	if err := denyRealCommand(name); err != nil {
+		return "", err
+	}
 	cmdArgs := append([]string{name}, args...)
 	out, err := exec.Command("sudo", cmdArgs...).Output()
 	return string(out), err
@@ -26,6 +32,9 @@ func SudoOutput(name string, args ...string) (string, error) {
 // input, and returns the combined output. Avoids shell injection issues from
 // piping secrets (e.g. passwords) through "echo ... | cmd" string building.
 func SudoExecStdin(stdin string, name string, args ...string) (string, error) {
+	if err := denyRealCommand(name); err != nil {
+		return "", err
+	}
 	cmdArgs := append([]string{name}, args...)
 	cmd := exec.Command("sudo", cmdArgs...)
 	cmd.Stdin = strings.NewReader(stdin)
@@ -33,13 +42,22 @@ func SudoExecStdin(stdin string, name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// Exec runs a command without sudo and returns combined output
+// Exec runs a command without sudo and returns combined output.
+//
+// 不经过 denyRealCommand 硬闸：Exec/ExecOutput 以当前进程自身权限执行，
+// 没有 sudo 提权，无法改写 /etc 等宿主系统文件，不属于"碰宿主"风险面。
+// filemgmt 等模块的测试依赖对 t.TempDir() 内临时文件真实执行 getfattr/
+// setfattr 等命令，若在这里设闸会误杀这类正当用法。闸门只保留在
+// SudoExec/SudoOutput/SudoExecStdin（真实 sudo 提权通道）与
+// SafeWriteFile/SafeAppendFile（宿主路径写入）上。
 func Exec(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
 
-// ExecOutput runs a command without sudo and returns output
+// ExecOutput runs a command without sudo and returns output.
+//
+// 同 Exec：不经过 denyRealCommand 硬闸，理由见上。
 func ExecOutput(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).Output()
 	return string(out), err
@@ -48,6 +66,9 @@ func ExecOutput(name string, args ...string) (string, error) {
 // SafeWriteFile writes content to a file safely using a temp file + sudo mv.
 // Avoids shell injection issues with echo/tee patterns.
 func SafeWriteFile(destPath, content string) error {
+	if err := denyRealWritePath(destPath); err != nil {
+		return err
+	}
 	// S1: 先尝试直接写——面板以 NAS_USER 运行时,自有数据目录(/opt/nas/data 等
 	// fm 属主路径)直写即可,不必绕 sudo cp(白名单 cp 形状只覆盖 /etc/*,写自己
 	// 的 .last_reload 曾被拒,48 强化验收 journal 实证)。权限不够再走 sudo 路径。
@@ -81,6 +102,9 @@ func SafeWriteFile(destPath, content string) error {
 // SafeAppendFile appends content to a file safely using a temp file.
 // Avoids shell injection issues with echo/tee -a patterns.
 func SafeAppendFile(destPath, content string) error {
+	if err := denyRealWritePath(destPath); err != nil {
+		return err
+	}
 	// Read existing content
 	existing, _ := SudoOutput("cat", destPath)
 	// Write combined content
