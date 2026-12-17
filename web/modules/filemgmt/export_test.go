@@ -398,3 +398,124 @@ func TestMoveToRecycleFallsBackToSudoWhenShareUnwritable(t *testing.T) {
 		t.Fatalf("public 不可写时应触发 mv 的 sudo 回退, got %v", *calls)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// recycleActorRoot / mkdirRecycleDir 祖先链归属(嵌套删除修复:池根为
+// root:root 0755 时,sudo mkdir -p 建出的中间目录全部继承 root:root,
+// 只字面对齐叶子目录会漏掉 .recycle/<admin> 到叶子之间的祖先层,
+// 导致之后合并恢复清理空源目录时 EACCES、永久遗留空目录)
+// ---------------------------------------------------------------------------
+
+func TestRecycleActorRoot(t *testing.T) {
+	cases := []struct {
+		name string
+		dir  string
+		want string
+	}{
+		{
+			name: "嵌套路径返回_.recycle/actor",
+			dir:  filepath.Join("/data/nas1/public", recycleDirName, "fm", "public", "acc"),
+			want: filepath.Join("/data/nas1/public", recycleDirName, "fm"),
+		},
+		{
+			name: "dir恰为.recycle/actor返回自身",
+			dir:  filepath.Join("/data/nas1/public", recycleDirName, "fm"),
+			want: filepath.Join("/data/nas1/public", recycleDirName, "fm"),
+		},
+		{
+			name: "路径不含.recycle段原样返回dir",
+			dir:  filepath.Join("/data/nas1", "locked", "admin", "sub"),
+			want: filepath.Join("/data/nas1", "locked", "admin", "sub"),
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := recycleActorRoot(c.dir); got != c.want {
+				t.Fatalf("recycleActorRoot(%q) = %q, want %q", c.dir, got, c.want)
+			}
+		})
+	}
+}
+
+// TestMkdirRecycleDirChownsAncestorChain 验证嵌套删除场景(dir 比
+// .recycle/<admin> 更深)下,sudo 回退会对 dir 向上直到并包含
+// .recycle/<admin> 的每一级目录逐一 chmod+chown,且不会越过
+// .recycle/<admin> 继续上探到 .recycle 本身或共享目录。
+func TestMkdirRecycleDirChownsAncestorChain(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 无视权限位,os.MkdirAll 不会失败,回退路径无法触达")
+	}
+	base := t.TempDir()
+	share := filepath.Join(base, "share")
+	recycleRoot := filepath.Join(share, recycleDirName)
+	if err := os.MkdirAll(recycleRoot, 0755); err != nil {
+		t.Fatalf("建 .recycle 根失败: %v", err)
+	}
+	// 把 .recycle 根设为无写位,使其下 "alice" 这一级不存在且不可创建,
+	// 从而让 os.MkdirAll(dir, 0700) 在 alice 这一级就撞 EACCES——与真机
+	// "池根/共享为 root:root 0755"的场景同构:sudo mkdir -p 要补的正是
+	// alice 及其下所有中间层。
+	if err := os.Chmod(recycleRoot, 0500); err != nil {
+		t.Fatalf("chmod .recycle 根失败: %v", err)
+	}
+	t.Cleanup(func() { os.Chmod(recycleRoot, 0700) }) // 确保 t.TempDir() 自身清理时能删
+
+	dir := filepath.Join(recycleRoot, "alice", "public", "acc")
+
+	calls, fn := recordingSudoExec(t)
+	withSudoExecFn(t, func(name string, args ...string) (string, error) {
+		out, err := fn(name, args...)
+		// 真实 sudo 以 root 身份运行,不受 .recycle 根 0500 权限位约束;
+		// 测试进程做不到真实提权,这里在"特权操作执行期间"临时放宽权限
+		// 来真正落盘 mkdir,验证完调用形状后 chmod/chown 不依赖真实生效
+		// (对应目录已存在即可,同 TestMoveToRecycleFallsBackToSudoWhenShareUnwritable
+		// 既有模式)。
+		if name == "mkdir" && len(args) == 2 && args[0] == "-p" {
+			os.Chmod(recycleRoot, 0700)
+			mkErr := os.MkdirAll(args[1], 0700)
+			os.Chmod(recycleRoot, 0500)
+			if mkErr != nil {
+				return mkErr.Error(), mkErr
+			}
+			return "", nil
+		}
+		return out, err
+	})
+
+	if err := mkdirRecycleDir(dir, "alice"); err != nil {
+		t.Fatalf("mkdirRecycleDir 应在回退 sudo 后成功, err=%v", err)
+	}
+
+	actorRoot := filepath.Join(recycleRoot, "alice")
+	want := [][]string{
+		{"mkdir", "-p", dir},
+		{"chmod", "700", dir},
+		{"chown", "alice:alice", dir},
+		{"chmod", "700", filepath.Join(recycleRoot, "alice", "public")},
+		{"chown", "alice:alice", filepath.Join(recycleRoot, "alice", "public")},
+		{"chmod", "700", actorRoot},
+		{"chown", "alice:alice", actorRoot},
+	}
+	if len(*calls) != len(want) {
+		t.Fatalf("sudo 调用次数 = %d, want %d, got %v", len(*calls), len(want), *calls)
+	}
+	for i, w := range want {
+		if fmt.Sprint((*calls)[i]) != fmt.Sprint(w) {
+			t.Fatalf("第 %d 次 sudo 调用 = %v, want %v", i, (*calls)[i], w)
+		}
+	}
+
+	notWant := [][]string{
+		{"chmod", "700", recycleRoot},
+		{"chown", "alice:alice", recycleRoot},
+		{"chmod", "700", share},
+		{"chown", "alice:alice", share},
+	}
+	for _, nw := range notWant {
+		for _, c := range *calls {
+			if fmt.Sprint(c) == fmt.Sprint(nw) {
+				t.Fatalf("不应对 .recycle 根或共享目录本身执行 chmod/chown, got %v in %v", nw, *calls)
+			}
+		}
+	}
+}

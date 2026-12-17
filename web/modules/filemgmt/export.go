@@ -164,19 +164,50 @@ func renameIntoRecycle(srcAbs, recycleTarget string) error {
 	return nil
 }
 
+// recycleActorRoot 在 dir 中定位 ".../.recycle/<actor>" 这一段,返回该段
+// 的绝对路径(即 <share 或池根>/.recycle/<actor>)。dir 本身恰为该路径时
+// 原样返回;找不到 "/.recycle/" 这一字面段时(调用方传入异常路径,理论上
+// 不会发生,防御性兜底)原样返回 dir,使上层循环退化为只处理 dir 自身。
+func recycleActorRoot(dir string) string {
+	marker := string(filepath.Separator) + recycleDirName + string(filepath.Separator)
+	idx := strings.Index(dir, marker)
+	if idx < 0 {
+		return dir
+	}
+	rest := dir[idx+len(marker):]
+	actor := rest
+	if sepIdx := strings.IndexRune(rest, filepath.Separator); sepIdx >= 0 {
+		actor = rest[:sepIdx]
+	}
+	return dir[:idx] + marker + actor
+}
+
 // mkdirRecycleDir 创建回收站目标目录(resolveRecycleTarget 算出的
-// <share 或池根>/.recycle/<admin>/... 路径)。
+// <share 或池根>/.recycle/<admin>/... 路径,嵌套删除时 dir 可能比
+// .recycle/<admin> 更深)。
 //
 // 先走零特权 os.MkdirAll——面板进程(fm)对自己属主的共享/池根通常直接成功。
 // 仅当失败原因是权限被拒(os.IsPermission,涵盖池根为 mkfs 留下的
 // root:root 0755 这一真实场景,对照 diskmgmt.EnsurePoolStructure 对
-// public 目录的同一处理)才回退 sudoExecFn("mkdir"/"chmod"/"chown"),
-// 范围严格限定在 dir 这一个本次要创建的目录本身,不递归处理、不触碰
-// 其父目录(.recycle、池根)的属主权限。其余错误(磁盘满、路径非法等)
-// 原样返回,不触发特权回退。
+// public 目录的同一处理)才回退 sudoExecFn("mkdir"),随后对从 dir 向上
+// 直到并包含 recycleActorRoot(dir)(即 .recycle/<admin> 本身)的每一级
+// 目录依次 chmod 700 + chown actor——而不是只处理叶子目录 dir。
 //
-// chmod 0700 + chown actor 对齐此前 os.MkdirAll(dir, 0700) 的权限语义,
-// 并把属主落到删除操作者本人,使后续同一用户的删除/恢复无需再次 sudo。
+// 原因(真机验收复现,见任务报告):sudo mkdir -p 建出的中间目录(如嵌套
+// 删除 public/acc/deep.txt 时的 .recycle/fm/public)全部继承 root:root
+// 0755,只字面对齐叶子目录会漏掉这些祖先层。之后回收站"合并式恢复"把
+// deep.txt 移回原位虽能成功(叶子目录 acc 归 actor,文件可被摘除),但
+// mergeTreeRestore 末尾清理空源目录 .recycle/fm/public/acc 时,actor 对
+// 其 root:root 属主的父目录(.recycle/fm/public)无写权限,os.Remove 必然
+// EACCES——于是恢复流程报"子项成功但清理源目录失败",并永久遗留空目录。
+// 把 .recycle/<admin> 到 dir 的整条祖先链一并归 actor,使该用户今后对
+// 自己的回收站子树(mkdir、删除、合并恢复清理空目录)全程可写,不需要
+// 反复 sudo。安全边界:循环在 recycleActorRoot(dir) 处停止,不会越过
+// 它继续上探到 .recycle 根、共享目录或池根本身——这些目录仍保持原属主,
+// 不同 actor 的回收站子树互不影响。
+//
+// 不递归处理回收站内已存在的文件/子目录——被回收的文件/目录本身的
+// 属主不变,这里只负责把"承载它们的目录骨架"归到 actor 名下。
 func mkdirRecycleDir(dir, actor string) error {
 	err := os.MkdirAll(dir, 0700)
 	if err == nil || !os.IsPermission(err) {
@@ -185,11 +216,17 @@ func mkdirRecycleDir(dir, actor string) error {
 	if out, serr := sudoExecFn("mkdir", "-p", dir); serr != nil {
 		return fmt.Errorf("创建回收站目录失败: %s: %w", out, serr)
 	}
-	if out, serr := sudoExecFn("chmod", "700", dir); serr != nil {
-		return fmt.Errorf("设置回收站目录权限失败: %s: %w", out, serr)
-	}
-	if out, serr := sudoExecFn("chown", actor+":"+actor, dir); serr != nil {
-		return fmt.Errorf("设置回收站目录属主失败: %s: %w", out, serr)
+	base := recycleActorRoot(dir)
+	for cur := dir; ; cur = filepath.Dir(cur) {
+		if out, serr := sudoExecFn("chmod", "700", cur); serr != nil {
+			return fmt.Errorf("设置回收站目录权限失败: %s: %w", out, serr)
+		}
+		if out, serr := sudoExecFn("chown", actor+":"+actor, cur); serr != nil {
+			return fmt.Errorf("设置回收站目录属主失败: %s: %w", out, serr)
+		}
+		if cur == base {
+			break
+		}
 	}
 	return nil
 }
