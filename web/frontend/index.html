@@ -165,9 +165,11 @@
                         <li :class="{active: page === 'monitor'}" @click="navigate('monitor')">
                             <span style="margin-left:var(--sp-5)">📡</span> <span x-text="$t('nav.monitor')"></span>
                         </li>
-                        <li :class="{active: page === 'health'}" @click="navigate('health')">
-                            <span style="margin-left:var(--sp-5)">❤️</span> <span x-text="$t('nav.health')"></span>
-                        </li>
+                        <template x-for="item in navItemsFor('overview')" :key="item.name">
+                            <li :class="{active: page === item.page}" @click="navigate(item.page)">
+                                <span style="margin-left:var(--sp-5)" x-text="item.icon"></span> <span x-text="$t(item.label_key)"></span>
+                            </li>
+                        </template>
                     </div>
                 </template>
 
@@ -263,9 +265,11 @@
                         <li x-show="edition === 'hub'" :class="{active: page === 'base'}" @click="navigate('base')">
                             <span style="margin-left:var(--sp-5)">🏗️</span> <span x-text="$t('nav.base')"></span>
                         </li>
-                        <li :class="{active: page === 'vault'}" @click="navigate('vault')">
-                            <span style="margin-left:var(--sp-5)">🔐</span> <span x-text="$t('nav.vault')"></span>
-                        </li>
+                        <template x-for="item in navItemsFor('toolbox')" :key="item.name">
+                            <li :class="{active: page === item.page}" @click="navigate(item.page)">
+                                <span style="margin-left:var(--sp-5)" x-text="item.icon"></span> <span x-text="$t(item.label_key)"></span>
+                            </li>
+                        </template>
                         <li :class="{active: page === 'pwgen'}" @click="navigate('pwgen')">
                             <span style="margin-left:var(--sp-5)">🔑</span> <span x-text="$t('nav.pwgen')"></span>
                         </li>

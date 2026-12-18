@@ -284,6 +284,8 @@ function nasPanel() {
         components: { items: [], panel: null },
         // 版本档位（纯NAS版 nas / 家庭数字中心版 hub）：决定 apps/base 导航入口是否显示
         edition: '',
+        // 经 /api/modules 加载的模块自描述，用于迁移中的动态导航项
+        modules: [],
         noticeSections: [],
         componentCategories: ['文件共享', '对象存储', '网页管理', '系统防护', '存储管理', '运行环境'],
         // 硬件档案（系统详情页）
@@ -380,6 +382,9 @@ function nasPanel() {
             // 版本档位无条件拉一次（/api/version 无鉴权，未登录也能拿到），
             // 决定 apps/base 导航入口是否显示。
             this.loadEdition();
+            if (this.token) {
+                this.loadModules();
+            }
             if (this.token) {
                 this.navigate('dashboard');
             }
@@ -747,6 +752,8 @@ function nasPanel() {
                     }
                     this.token = data.token;
                     localStorage.setItem('nas_token', this.token);
+                    // 登录后重新拉取模块自描述（/api/modules 需要鉴权，init 阶段未登录时拿到的是空列表）
+                    this.loadModules();
                     this.needTotp = false;
                     this.loginForm.totp = '';
                     if (data.must_change_password) {
@@ -2964,6 +2971,20 @@ function nasPanel() {
             } catch (e) {
                 this.edition = 'nas';
             }
+        },
+
+        // 加载模块自描述；失败时保持空数组，导航不显示迁移中的动态项。
+        async loadModules() {
+            try {
+                const data = await this.api('/modules');
+                this.modules = (data && Array.isArray(data.modules)) ? data.modules : [];
+            } catch (e) {
+                this.modules = [];
+            }
+        },
+
+        navItemsFor(group) {
+            return this.modules.filter(m => m && m.label_key && (m.group || 'main') === group);
         },
 
         // 加载硬件档案（系统详情页）

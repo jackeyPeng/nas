@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"nas-panel/common"
 )
@@ -25,6 +26,22 @@ var (
 	BuildTime = "Jacky.P"
 	GitCommit = "Jacky.P"
 )
+
+// Module adapts the version routes to the LifecycleModule registry.
+type Module struct{}
+
+func New() *Module                               { return &Module{} }
+func (m *Module) Name() string                   { return "version" }
+func (m *Module) Init(common.InitContext) error  { return nil }
+func (m *Module) Routes(mux *http.ServeMux)      { RegisterRoutes(mux) }
+func (m *Module) Migrations() []common.Migration { return nil }
+func (m *Module) Health() common.HealthStatus {
+	return common.HealthStatus{Status: common.HealthUnknown, CheckedAt: time.Now()}
+}
+func (m *Module) Capabilities() common.Capabilities {
+	return common.Capabilities{Level: common.CapReadSystem}
+}
+func (m *Module) Meta() common.ModuleMeta { return common.ModuleMeta{Page: "version"} }
 
 // VersionInfo represents the version response
 type VersionInfo struct {

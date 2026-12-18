@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"nas-panel/common"
@@ -147,6 +148,78 @@ func TestInitAndRouteModuleSDK_InitSuccessRegistersRoutes(t *testing.T) {
 	}
 	if !ok.routed {
 		t.Error("Routes() was not called despite Init success")
+	}
+}
+
+type isolatedLifecycleModule struct {
+	name       string
+	path       string
+	initErr    error
+	initCalled bool
+}
+
+func (m *isolatedLifecycleModule) Name() string { return m.name }
+func (m *isolatedLifecycleModule) Init(common.InitContext) error {
+	m.initCalled = true
+	return m.initErr
+}
+func (m *isolatedLifecycleModule) Routes(mux *http.ServeMux) {
+	mux.HandleFunc(m.path, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+}
+func (m *isolatedLifecycleModule) Migrations() []common.Migration { return nil }
+func (m *isolatedLifecycleModule) Health() common.HealthStatus {
+	return common.HealthStatus{Status: common.HealthUnknown}
+}
+func (m *isolatedLifecycleModule) Capabilities() common.Capabilities { return common.Capabilities{} }
+
+func TestInitAndRouteModuleSDK_IsolatesInitFailurePerModule(t *testing.T) {
+	reg := common.NewRegistry()
+	failed := &isolatedLifecycleModule{
+		name:    "failedmodule",
+		path:    "/api/failedmodule/status",
+		initErr: errors.New("init failed"),
+	}
+	succeeded := &isolatedLifecycleModule{
+		name: "successmodule",
+		path: "/api/successmodule/status",
+	}
+	reg.Register(failed)
+	reg.Register(succeeded)
+
+	mux := http.NewServeMux()
+	err := initAndRouteModuleSDK(reg, mux, t.TempDir())
+	if err == nil {
+		t.Fatal("initAndRouteModuleSDK() error = nil, want non-nil")
+	}
+	if !strings.Contains(err.Error(), failed.name) {
+		t.Errorf("error = %q, want failed module name %q", err, failed.name)
+	}
+	if strings.Contains(err.Error(), succeeded.name) {
+		t.Errorf("error = %q, must not contain successful module name %q", err, succeeded.name)
+	}
+	if !failed.initCalled || !succeeded.initCalled {
+		t.Errorf("Init calls = failed:%v succeeded:%v, want both true", failed.initCalled, succeeded.initCalled)
+	}
+
+	cases := []struct {
+		name string
+		path string
+		want int
+	}{
+		{name: "failed module", path: failed.path, want: http.StatusNotFound},
+		{name: "successful module", path: succeeded.path, want: http.StatusOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Errorf("GET %s = %d, want %d", tc.path, rec.Code, tc.want)
+			}
+		})
 	}
 }
 

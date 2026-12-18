@@ -52,6 +52,10 @@ func (m *Module) Capabilities() common.Capabilities {
 	}
 }
 
+func (m *Module) Meta() common.ModuleMeta {
+	return common.ModuleMeta{Page: "examplemodule"}
+}
+
 // statusResponse 是 handleStatus 的 JSON 响应形状。
 type statusResponse struct {
 	Name   string              `json:"name"`

@@ -89,8 +89,8 @@ const (
 
 // Capabilities 是模块的静态能力声明。
 type Capabilities struct {
-	Level           CapabilityLevel
-	ManagedServices []string
+	Level           CapabilityLevel `json:"level"`
+	ManagedServices []string        `json:"managed_services"`
 }
 
 // LegacyRegisterFunc 是现有模块沿用的裸函数签名，一字不改。

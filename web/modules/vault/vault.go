@@ -25,6 +25,24 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// Module adapts the vault routes to the LifecycleModule registry.
+type Module struct{}
+
+func New() *Module                               { return &Module{} }
+func (m *Module) Name() string                   { return "vault" }
+func (m *Module) Init(common.InitContext) error  { return nil }
+func (m *Module) Routes(mux *http.ServeMux)      { RegisterRoutes(mux) }
+func (m *Module) Migrations() []common.Migration { return nil }
+func (m *Module) Health() common.HealthStatus {
+	return common.HealthStatus{Status: common.HealthUnknown, CheckedAt: time.Now()}
+}
+func (m *Module) Capabilities() common.Capabilities {
+	return common.Capabilities{Level: common.CapReadSystem}
+}
+func (m *Module) Meta() common.ModuleMeta {
+	return common.ModuleMeta{Page: "vault", LabelKey: "nav.vault", Icon: "🔐", Group: "toolbox", Order: 30}
+}
+
 // 凭证保险箱 v2：零知识模型。
 //
 // 加密/解密全部在浏览器端（web/frontend/zkvault.min.js，PBKDF2-SHA256 + AES-256-GCM）。

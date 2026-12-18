@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
+	"strings"
 )
 
 // moduleIdentifierPattern 是模块名的合法标识符格式：小写字母开头，后接
@@ -41,10 +43,11 @@ func validateIdentifier(kind, name string) {
 type Registry struct {
 	modules []LifecycleModule
 	byName  map[string]LifecycleModule
+	metas   map[string]ModuleMeta
 }
 
 func NewRegistry() *Registry {
-	return &Registry{byName: map[string]LifecycleModule{}}
+	return &Registry{byName: map[string]LifecycleModule{}, metas: map[string]ModuleMeta{}}
 }
 
 // Register 追加一个模块。nil 模块、非法 name（不满足
@@ -61,6 +64,75 @@ func (r *Registry) Register(m LifecycleModule) {
 	}
 	r.byName[name] = m
 	r.modules = append(r.modules, m)
+	if mp, ok := m.(MetaProvider); ok {
+		r.metas[name] = mp.Meta()
+	} else {
+		r.metas[name] = ModuleMeta{}
+	}
+}
+
+// ModuleInfos 汇总已注册模块的元数据，按档位过滤后返回 GET /api/modules
+// 的输出条目。edition 归一化复用 normalizeEdition 口径：nil/空 Editions
+// 视为两档可见；未知/非法档位按 nas 处理（fail-closed，与 edition.go 一致）。
+// 排序规则：Group 升序、Order 升序、Name 升序；Page 空则回落 Name()，
+// Group 空则回落 "main"；Health/Capabilities 取模块自身返回值（legacy
+// 包装为 HealthUnknown）。
+func (r *Registry) ModuleInfos(edition string) []ModuleInfo {
+	ed, ok := normalizeEdition(edition)
+	if !ok {
+		ed = EditionNAS
+	}
+
+	infos := make([]ModuleInfo, 0, len(r.modules))
+	for _, m := range r.modules {
+		meta := r.metas[m.Name()]
+		if !metaVisibleInEdition(meta, ed) {
+			continue
+		}
+		page := meta.Page
+		if page == "" {
+			page = m.Name()
+		}
+		group := meta.Group
+		if group == "" {
+			group = "main"
+		}
+		infos = append(infos, ModuleInfo{
+			Name:         m.Name(),
+			Page:         page,
+			LabelKey:     meta.LabelKey,
+			Icon:         meta.Icon,
+			Group:        group,
+			Order:        meta.Order,
+			Capabilities: m.Capabilities(),
+			Health:       m.Health(),
+		})
+	}
+
+	sort.Slice(infos, func(i, j int) bool {
+		if infos[i].Group != infos[j].Group {
+			return infos[i].Group < infos[j].Group
+		}
+		if infos[i].Order != infos[j].Order {
+			return infos[i].Order < infos[j].Order
+		}
+		return infos[i].Name < infos[j].Name
+	})
+	return infos
+}
+
+// metaVisibleInEdition 判定 meta 在指定档位是否可见：Editions 为 nil/空
+// 表示全部档位可见；非空时逐项做大小写不敏感比较。
+func metaVisibleInEdition(meta ModuleMeta, ed Edition) bool {
+	if len(meta.Editions) == 0 {
+		return true
+	}
+	for _, e := range meta.Editions {
+		if strings.EqualFold(e, string(ed)) {
+			return true
+		}
+	}
+	return false
 }
 
 // InitResult 记录一个模块 Init 调用的结果。

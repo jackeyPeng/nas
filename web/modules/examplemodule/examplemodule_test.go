@@ -22,6 +22,13 @@ func TestModule_Name(t *testing.T) {
 	}
 }
 
+func TestModule_Meta(t *testing.T) {
+	m := New(&fakeExecutor{})
+	if got := m.Meta().Page; got != "examplemodule" {
+		t.Errorf("Meta().Page = %q, want %q", got, "examplemodule")
+	}
+}
+
 func TestModule_Init_NoopSuccess(t *testing.T) {
 	m := New(&fakeExecutor{})
 	if err := m.Init(common.InitContext{}); err != nil {

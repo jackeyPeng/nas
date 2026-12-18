@@ -64,7 +64,75 @@ where you need it inside a `Registry` (e.g. a unified health dashboard).
 `HealthUnknown` — legacy modules have no standardized health probe, and this
 deliberately does not fabricate a "healthy" status.
 
-## 3. 写一个新的 `LifecycleModule` / Writing a new `LifecycleModule`
+`WrapLegacyWithMeta(name, fn, caps, meta)` additionally attaches a static
+`ModuleMeta` (see section 4.1), so the wrapped module also satisfies
+`MetaProvider`.
+
+## 4. 可选元数据接口与 `/api/modules` / Optional metadata & `/api/modules`
+
+### 4.1 `MetaProvider` / `ModuleMeta`
+
+`LifecycleModule` 的六个必备方法之外，还有一个**可选**接口：
+
+```go
+type ModuleMeta struct {
+    Page     string   // 前端路由页标识；空则 Registry 汇总时回落 Name()
+    LabelKey string   // i18n key（如 nav.health）；无导航入口的模块可为空
+    Icon     string   // 导航图标（emoji）
+    Group    string   // 导航分组（overview/toolbox/...）；空则 "main"
+    Order    int      // 组内排序
+    Editions []string // 可见档位；nil/空 = 全档可见；比较大小写不敏感
+}
+
+type MetaProvider interface{ Meta() ModuleMeta }
+```
+
+`Registry.Register` 时检测 `MetaProvider`；实现了就把 `Meta()` 存进注册表，
+没实现按零值 `ModuleMeta{}` 处理（等价于"全档可见、Group=main、Page=Name"）。
+
+### 4.2 `Registry.ModuleInfos(edition)` 与 `GET /api/modules`
+
+`ModuleInfos(edition string) []ModuleInfo` 汇总注册表元数据：
+
+- 档位过滤：`Editions` nil/空 = 两档可见；非空时逐项大小写不敏感比较；
+  `edition` 入参沿用 edition.go 归一化（`home`→`nas`、`server`→`hub`），
+  未知/非法值按 `nas` 处理（fail-closed）。
+- 缺省：`Page` 空 → `Name()`；`Group` 空 → `"main"`。
+- 排序：`Group` 升序 → `Order` 升序 → `Name` 升序。
+- `Capabilities`/`Health` 取模块自身返回值（legacy 包装为 `HealthUnknown`）。
+
+`GET /api/modules`（鉴权，GET-only，非 GET 返回 405）返回：
+
+```json
+{
+  "edition": "nas",
+  "modules": [
+    {
+      "name": "vault",
+      "page": "vault",
+      "label_key": "nav.vault",
+      "icon": "🔐",
+      "group": "toolbox",
+      "order": 30,
+      "capabilities": {"level": 1, "managed_services": ["..."]},
+      "health": {"status": "unknown", "detail": "", "checked_at": "0001-01-01T00:00:00Z"}
+    }
+  ]
+}
+```
+
+只包含注册进 `common.Registry` 的模块的当前档位可见条目；apps/base
+（档位裁剪走 `registerHubRoutes`）不在其中。首批接入注册表的模块：
+`version`、`hardware`、`health`、`vault`、`examplemodule`。
+
+### 4.3 健康项贡献接口（预留）
+
+`common.HealthItem`（`ID int` / `Category` / `Name` / `Description` /
+`Check func() (status, detail string)`）与 `HealthItemProvider`
+（`HealthItems() []HealthItem`）**已定义但当前没有任何实现者**。健康注册表
+的条目 ID（1..46）保持现状不重排；等首批真实贡献者落地时再接入聚合。
+
+## 5. 写一个新的 `LifecycleModule` / Writing a new `LifecycleModule`
 
 参照 `web/modules/examplemodule/examplemodule.go`。最小骨架：
 

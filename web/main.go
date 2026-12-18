@@ -113,6 +113,8 @@ func registerHubRoutes(mux *http.ServeMux, edition common.Edition) {
 //
 // 独立抽成函数是为了能在 main_test.go 里对真实接线路径做烟雾测试，
 // 不需要跑整个 main()。
+// registerExampleModuleSDK 保留给现有测试与调用方的兼容入口；生产接线使用
+// buildModuleRegistry，把首批 LifecycleModule 统一放进同一个 Registry。
 func registerExampleModuleSDK(mux *http.ServeMux, dataDir string) error {
 	moduleRegistry := common.NewRegistry()
 	moduleRegistry.Register(examplemodule.New(examplemodule.NewNoopExecutor()))
@@ -155,18 +157,42 @@ func initAndRouteModuleSDK(moduleRegistry *common.Registry, mux *http.ServeMux, 
 		runnable.Register(m)
 	}
 
-	initResults := runnable.InitAll(ctx)
-	for _, res := range initResults {
-		if res.Err != nil {
-			log.Printf("ERROR: module %q init failed, its routes will NOT be registered: %v", res.ModuleName, res.Err)
-			failed = append(failed, res.ModuleName)
+	// Init 阶段：按模块隔离——某个模块 Init 失败，只跳过该模块的 Routes，
+	// 不影响其他模块继续 Init 与 Routes（对齐 main() 里 tasks/notifications
+	// 等现有模块的既定启动策略：WARNING 且继续运行）。
+	initFailedModules := map[string]bool{}
+	for _, m := range runnable.Modules() {
+		if err := m.Init(ctx); err != nil {
+			log.Printf("ERROR: module %q init failed, its routes will NOT be registered: %v", m.Name(), err)
+			failed = append(failed, m.Name())
+			initFailedModules[m.Name()] = true
 		}
 	}
+
+	// Routes 阶段：只注册 Init 成功的模块。
+	for _, m := range runnable.Modules() {
+		if !initFailedModules[m.Name()] {
+			m.Routes(mux)
+		}
+	}
+
 	if len(failed) > 0 {
 		return fmt.Errorf("module SDK init failed for %v, routes not registered", failed)
 	}
-	runnable.RoutesAll(mux)
 	return nil
+}
+
+// buildModuleRegistry 构造包含首批 5 个 LifecycleModule 的 Registry：
+// version、hardware、health、vault 和 examplemodule。这个 Registry 既
+// 用于统一 migrate→init→routes 编排，也驱动 GET /api/modules 的响应。
+func buildModuleRegistry() *common.Registry {
+	reg := common.NewRegistry()
+	reg.Register(version.New())
+	reg.Register(hardware.New())
+	reg.Register(health.New())
+	reg.Register(vault.New())
+	reg.Register(examplemodule.New(examplemodule.NewNoopExecutor()))
+	return reg
 }
 
 func main() {
@@ -306,13 +332,9 @@ func main() {
 	system.RegisterRoutes(mux)
 	backup.RegisterRoutes(mux)
 	rclone.RegisterRoutes(mux)
-	version.RegisterRoutes(mux)
 	logs.RegisterRoutes(mux)
 	diagnostics.RegisterRoutes(mux)
-	vault.RegisterRoutes(mux)
-	health.RegisterRoutes(mux)
 	update.RegisterRoutes(mux)
-	hardware.RegisterRoutes(mux)
 	events.RegisterRoutes(mux)
 	filemgmt.RegisterRoutes(mux)
 	ai.RegisterRoutes(mux)
@@ -321,11 +343,13 @@ func main() {
 	notifications.RegisterRoutes(mux, ai.IsEnabled)
 	triggers.RegisterRoutes(mux, ai.IsEnabled)
 
-	// Module SDK 验证：示例模块经 common.Registry（LifecycleModule）接入，
-	// 与上面的裸函数模块在视觉上独立成块，便于日后审查这段是新 SDK 接线
-	// 而非老模式。任一模块 Init 失败：只告警，不 fatal，不假装它的路由
-	// 可用（对齐上面 tasks/notifications/apps 等模块的既定启动策略）。
-	if err := registerExampleModuleSDK(mux, dataDir); err != nil {
+	// Module SDK 统一接线：首批 LifecycleModule（version/hardware/health/
+	// vault/examplemodule）经 buildModuleRegistry 进入同一个 common.Registry，
+	// 统一 migrate → init → routes；鉴权后的 /api/modules 暴露模块自描述。
+	// 任一模块迁移/Init 失败：只告警并隔离该模块路由，不影响其余模块。
+	moduleRegistry := buildModuleRegistry()
+	mux.HandleFunc("/api/modules", common.AuthMiddleware(handleModulesAPI(moduleRegistry)))
+	if err := initAndRouteModuleSDK(moduleRegistry, mux, dataDir); err != nil {
 		log.Printf("WARNING: module SDK registration failed: %v", err)
 	}
 
