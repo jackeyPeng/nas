@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net/http"
@@ -317,7 +318,10 @@ func TestStorageACL_DeleteOrdering(t *testing.T) {
 	fe.calls = nil
 	fe.mu.Unlock()
 
-	rec := doRequest(mux, http.MethodDelete, "/api/apps/nsacltest5", nil, "")
+	// keepData=true：跳过基座服务 Deprovision（本测试未初始化 base 包，
+	// 与既有 TestDelete_RemovesUserUnitAndPortButKeepsStoragePaths 同法）
+	rec := doRequest(mux, http.MethodDelete, "/api/apps/nsacltest5",
+		bytes.NewBufferString(`{"keepData":true}`), "application/json")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE: %d body=%s", rec.Code, rec.Body.String())
 	}
@@ -356,7 +360,9 @@ func TestStorageACL_DeleteChownModeNoRevoke(t *testing.T) {
 	fe.calls = nil
 	fe.mu.Unlock()
 
-	rec := doRequest(mux, http.MethodDelete, "/api/apps/photos", nil, "")
+	// keepData=true：同 TestStorageACL_DeleteOrdering，跳过未初始化 base 的 deprovision
+	rec := doRequest(mux, http.MethodDelete, "/api/apps/photos",
+		bytes.NewBufferString(`{"keepData":true}`), "application/json")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE: %d body=%s", rec.Code, rec.Body.String())
 	}
