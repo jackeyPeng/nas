@@ -258,6 +258,24 @@ func (f *fakeExecutor) ChownApp(id, path string) error {
 	return f.failNow("ChownApp")
 }
 
+// GrantStorageACL 模拟 nas-app-provision.sh grant-storage-acl <id> <path>：
+// 只记录调用形状，不做真实 setfacl（单测环境无需真实文件系统 ACL）。
+func (f *fakeExecutor) GrantStorageACL(id, path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("nas-app-provision.sh grant-storage-acl %s %s", id, path)
+	return f.failNow("GrantStorageACL")
+}
+
+// RevokeStorageACL 模拟 nas-app-provision.sh revoke-storage-acl <id> <path>：
+// 只记录调用形状，不做真实 setfacl。
+func (f *fakeExecutor) RevokeStorageACL(id, path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("nas-app-provision.sh revoke-storage-acl %s %s", id, path)
+	return f.failNow("RevokeStorageACL")
+}
+
 // RemoveAppDirs 模拟 nas-app-provision.sh remove <id> <keepdata>：记录
 // 调用形状并在沙箱下真实删除程序目录，keepData 为 false 时一并删数据目录。
 func (f *fakeExecutor) RemoveAppDirs(id string, keepData bool) error {

@@ -81,6 +81,13 @@ type Executor interface {
 	// RemoveAppDirs 删除 /var/lib/nas/apps/<id>；keepData 为 false 时
 	// 一并删除 /var/lib/nas/apps-data/<id>（卸载流程用）。
 	RemoveAppDirs(id string, keepData bool) error
+
+	// GrantStorageACL 经 nas-app-provision.sh grant-storage-acl <id> <path>
+	// 给共享目录挂应用用户 ACL（含默认继承与存量内容），不改目录属主与权限位。
+	GrantStorageACL(id, path string) error
+	// RevokeStorageACL 经 nas-app-provision.sh revoke-storage-acl <id> <path>
+	// 撤销共享目录上应用用户的 ACL 条目，并把应用属主文件归还共享属主。
+	RevokeStorageACL(id, path string) error
 }
 
 // defaultExecutor 是生产环境实现：真实调用 common.SudoExec/os 包。
@@ -251,6 +258,16 @@ func (defaultExecutor) ChownApp(id, path string) error {
 
 func (defaultExecutor) RemoveAppDirs(id string, keepData bool) error {
 	_, err := common.SudoExec(appProvisionScript, "remove", id, strconv.FormatBool(keepData))
+	return err
+}
+
+func (defaultExecutor) GrantStorageACL(id, path string) error {
+	_, err := common.SudoExec(appProvisionScript, "grant-storage-acl", id, path)
+	return err
+}
+
+func (defaultExecutor) RevokeStorageACL(id, path string) error {
+	_, err := common.SudoExec(appProvisionScript, "revoke-storage-acl", id, path)
 	return err
 }
 
