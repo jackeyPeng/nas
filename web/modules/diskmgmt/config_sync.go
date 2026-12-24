@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -319,6 +320,38 @@ func GetAllFolderMeta() []FolderMeta {
 		log.Printf("[CONFIG_SYNC] 遍历元数据行出错: %v", err)
 	}
 	return result
+}
+
+// LookupSharedFolder 按 Clean 后的路径精确查找 folders.db 中已管理的共享文件夹。
+// 命中返回 (meta, true, nil)；未命中返回 (FolderMeta{}, false, nil)；folders.db
+// 打不开或查询失败返回非 nil error。fail-closed 语义：调用方拿到 error 必须中止
+// 安装/升级，不得回落 chown 模式——把共享目录整目录 chown 给应用用户会打断
+// SMB force user 的访问语义。
+// 刻意用新鲜连接而非 package 级 configDBOnce 单例：initConfigDB 的失败会被
+// sync.Once 永久粘死，这里每次自行打开，坏库当场报错。
+func LookupSharedFolder(p string) (FolderMeta, bool, error) {
+	db, err := common.OpenSQLite(configDBPath())
+	if err != nil {
+		return FolderMeta{}, false, fmt.Errorf("打开 folders.db 失败: %w", err)
+	}
+	defer db.Close()
+	ensureFoldersSchema(db)
+
+	var m FolderMeta
+	var rb, smb, nfs, nrs int
+	row := db.QueryRow("SELECT id, name, path, pool, permission, valid_users, write_users, recycle_bin, samba_share, nfs_export, nfs_no_root_squash, quota_gb, created_at FROM folders WHERE path = ?",
+		path.Clean(strings.TrimSpace(p)))
+	if err := row.Scan(&m.ID, &m.Name, &m.Path, &m.Pool, &m.Permission, &m.ValidUsers, &m.WriteUsers, &rb, &smb, &nfs, &nrs, &m.QuotaGB, &m.CreatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return FolderMeta{}, false, nil
+		}
+		return FolderMeta{}, false, fmt.Errorf("查询 folders 失败: %w", err)
+	}
+	m.RecycleBin = rb != 0
+	m.SambaShare = smb != 0
+	m.NFSExport = nfs != 0
+	m.NFSNoRootSquash = nrs != 0
+	return m, true, nil
 }
 
 // ═══════════════════════════════════════════════════════════
