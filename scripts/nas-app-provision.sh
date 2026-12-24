@@ -3,6 +3,16 @@
 # 用法: sudo nas-app-provision.sh provision <id> <nas_user>
 #       sudo nas-app-provision.sh chown-app <id> <path>
 #       sudo nas-app-provision.sh remove <id> <keepdata true|false>
+#       sudo nas-app-provision.sh grant-storage-acl <id> <path>
+#       sudo nas-app-provision.sh revoke-storage-acl <id> <path>
+#
+# grant-storage-acl / revoke-storage-acl 用于应用安装/卸载时对面板已管理的
+# 共享文件夹（folders.db 中有同路径行）授予或撤销 POSIX ACL：
+#   grant  - 以 setfacl 给 nasapp-<id> 添加读写 ACL（含默认继承与存量递归），
+#            不改目录的属主或权限位，不影响 SMB force user 访问语义。
+#   revoke - 撤销 nasapp-<id> 的所有 ACL 条目（含默认 ACL 与递归），并把目录
+#            内属主为 nasapp-<id> 的文件归还共享目录的原属主；不删除目录或文件，
+#            不对目录本身 chmod/chown。卸载时撤销必须在 userdel 之前执行。
 #
 # 收口动机（M1-6b 真机实测缺陷修复，.48 集成验收）：面板以 fm（非 root）
 # 运行后，/var/lib 下建目录（mkdir /var/lib/nas/apps/<id>）与把目录
@@ -29,6 +39,8 @@
 #                                 MkdirAllChown 走 storage 模块既有
 #                                 /bin/mkdir -p /data/* 白名单条目完成，
 #                                 本脚本只管后续 chown）
+#   /data/nas<N>/<name>          grant/revoke-storage-acl 允许的共享目录路径
+#                                 （单段名，对齐共享文件夹命名约束）
 # <id> 恒须匹配 ^[a-z0-9-]{2,24}$（与 manifest.go 的 idPattern 一致），
 # <nas_user> 恒须匹配 ^[a-z][-a-z0-9_]{0,31}$（与 set-user-pass.sh 的
 # USERNAME_RE 一致），均不满足立即 exit 1，不执行任何操作——防止用
@@ -45,6 +57,8 @@ usage() {
     echo "用法: sudo $0 provision <id> <nas_user>" >&2
     echo "      sudo $0 chown-app <id> <path>" >&2
     echo "      sudo $0 remove <id> <keepdata true|false>" >&2
+    echo "      sudo $0 grant-storage-acl <id> <path>" >&2
+    echo "      sudo $0 revoke-storage-acl <id> <path>" >&2
     echo "      sudo $0 mvapp <from> <to>" >&2
     echo "      sudo $0 rmapp <name>" >&2
     exit 1
@@ -154,6 +168,7 @@ case "$SUBCOMMAND" in
         [ $# -eq 2 ] || usage
         ID="$1"
         KEEPDATA="$2"
+
         check_id "$ID"
         case "$KEEPDATA" in
             true|false) ;;
@@ -169,6 +184,69 @@ case "$SUBCOMMAND" in
         rm -rf "$PROGRAM_DIR"
         if [ "$KEEPDATA" = "false" ]; then
             rm -rf "$DATA_DIR"
+        fi
+        ;;
+
+    # grant-storage-acl / revoke-storage-acl：对面板已管理的共享文件夹授予/撤销
+    # POSIX ACL（应用安装/卸载时由核心调用）。不改目录属主或权限位；revoke 把
+    # 属主为 nasapp-<id> 的文件归还共享目录的原属主，不删除目录或文件。
+    # TARGET 路径必须匹配 ^/data/nas[0-9]+/[a-zA-Z][a-zA-Z0-9_-]{0,31}$（单段，
+    # 对齐共享文件夹命名约束），且必须是存在的真实目录（非符号链接）。
+    grant-storage-acl|revoke-storage-acl)
+        [ $# -eq 2 ] || usage
+        ID="$1"
+        TARGET="$2"
+
+        check_id "$ID"
+
+        USERNAME="nasapp-$ID"
+        if ! id -u "$USERNAME" >/dev/null 2>&1; then
+            echo "错误: 应用系统用户 \"$USERNAME\" 不存在" >&2
+            exit 1
+        fi
+
+        TARGET_RE='^/data/nas[0-9]+/[a-zA-Z][a-zA-Z0-9_-]{0,31}$'
+        if ! [[ "$TARGET" =~ $TARGET_RE ]]; then
+            echo "错误: 路径 \"$TARGET\" 格式非法（必须匹配 $TARGET_RE）" >&2
+            exit 1
+        fi
+        if [ ! -d "$TARGET" ]; then
+            echo "错误: 路径 \"$TARGET\" 不存在或不是目录" >&2
+            exit 1
+        fi
+        if [ -L "$TARGET" ]; then
+            echo "错误: 路径 \"$TARGET\" 是符号链接，拒绝操作" >&2
+            exit 1
+        fi
+
+        DIR_OWNER=$(stat -c %U "$TARGET")
+        DIR_GROUP=$(stat -c %G "$TARGET")
+
+        if [ "$SUBCOMMAND" = "grant-storage-acl" ]; then
+            # 授予应用用户目录级读写 ACL（当前 ACL）
+            setfacl -m "u:${USERNAME}:rwx" "$TARGET"
+            # 授予应用用户默认 ACL（新建文件继承）
+            setfacl -d -m "u:${USERNAME}:rwx" "$TARGET"
+            # 若目录属主不是应用用户，同步补充属主的默认 ACL，确保应用新建文件
+            # 属主仍是 nasapp-<id>，而共享用户（SMB force user = DIR_OWNER）
+            # 对这些文件也有 rwx 继承权限（双向可读写）
+            if [ "$DIR_OWNER" != "$USERNAME" ]; then
+                setfacl -d -m "u:${DIR_OWNER}:rwx" "$TARGET"
+            fi
+            # 对存量内容递归授予（大写 X：仅已有执行位的文件才授 x，对齐 nas-home-acl.sh）
+            setfacl -R -m "u:${USERNAME}:rwX" "$TARGET"
+            echo "grant-storage-acl: 已授予 ${USERNAME} 对 ${TARGET} 的 POSIX ACL 读写权限"
+        else
+            # revoke：撤销应用用户的所有 ACL 条目（2>/dev/null || true 保幂等）
+            setfacl -x "u:${USERNAME}" "$TARGET" 2>/dev/null || true
+            setfacl -d -x "u:${USERNAME}" "$TARGET" 2>/dev/null || true
+            setfacl -R -x "u:${USERNAME}" "$TARGET" 2>/dev/null || true
+            # 把目录内属主为应用用户的文件归还共享属主（应用卸载后 userdel 会
+            # 造成孤儿 uid；此步骤确保 SMB 访问不受影响；不删除文件）
+            if [ "$DIR_OWNER" != "$USERNAME" ]; then
+                find "$TARGET" -xdev -user "$USERNAME" -exec chown "$DIR_OWNER:$DIR_GROUP" {} +
+            fi
+            echo "revoke-storage-acl: 已撤销 ${USERNAME} 对 ${TARGET} 的 POSIX ACL，文件已归还属主 ${DIR_OWNER}"
         fi
         ;;
 
