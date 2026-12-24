@@ -21,17 +21,18 @@ import (
 // buildAppDetail/buildAppSummary），Status 只用于「从未启动过」等
 // 台账语义（如区分 pending confirm 与已 confirm 过的应用）。
 type installedApp struct {
-	ID          string
-	Name        string
-	Version     string
-	Spec        string
-	Port        int
-	Unit        string
-	Secret      string
-	Healthz     string
-	Status      string
-	InstalledAt string
-	UpdatedAt   string
+	ID            string
+	Name          string
+	Version       string
+	Spec          string
+	Port          int
+	Unit          string
+	Secret        string
+	Healthz       string
+	StorageGrants string
+	Status        string
+	InstalledAt   string
+	UpdatedAt     string
 }
 
 // 台账状态机取值：pending（install 已解包验签，待 confirm）、
@@ -79,6 +80,10 @@ func openAppsDB(dataDir string) (*sql.DB, error) {
 	// healthz 是 M1-4 新增：持久化 manifest.Healthz 路径供后台健康轮询器
 	// 使用（轮询器不持有 pkg.Manifest，只能从台账读取）。
 	db.Exec(`ALTER TABLE installed ADD COLUMN healthz TEXT NOT NULL DEFAULT ''`)
+	// storage_grants_json 是 storage ACL 授权轮新增：持久化 confirm/升级时
+	// 判定出的 storage 授权列表（path+mode JSON），供卸载撤销 ACL、升级对比
+	// 新旧路径（manifest 不进台账，包目录也可能已删，必须落库）。
+	db.Exec(`ALTER TABLE installed ADD COLUMN storage_grants_json TEXT NOT NULL DEFAULT ''`)
 
 	// external_apps 是外部应用注册表（external.go，§10.4「与 managed
 	// installed 表并列」），同一个 apps.db 连接内建表。
@@ -95,10 +100,10 @@ func openAppsDB(dataDir string) (*sql.DB, error) {
 
 // getInstalledApp 按 id 查台账记录；不存在返回 (nil, nil)。
 func getInstalledApp(db *sql.DB, id string) (*installedApp, error) {
-	row := db.QueryRow(`SELECT id, name, version, spec, port, unit, secret, healthz, status, installed_at, updated_at
+	row := db.QueryRow(`SELECT id, name, version, spec, port, unit, secret, healthz, storage_grants_json, status, installed_at, updated_at
 		FROM installed WHERE id = ?`, id)
 	var a installedApp
-	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Spec, &a.Port, &a.Unit, &a.Secret, &a.Healthz, &a.Status, &a.InstalledAt, &a.UpdatedAt)
+	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Spec, &a.Port, &a.Unit, &a.Secret, &a.Healthz, &a.StorageGrants, &a.Status, &a.InstalledAt, &a.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -110,7 +115,7 @@ func getInstalledApp(db *sql.DB, id string) (*installedApp, error) {
 
 // listInstalledApps 返回全部已安装应用（含 pending），按 id 排序。
 func listInstalledApps(db *sql.DB) ([]installedApp, error) {
-	rows, err := db.Query(`SELECT id, name, version, spec, port, unit, secret, healthz, status, installed_at, updated_at
+	rows, err := db.Query(`SELECT id, name, version, spec, port, unit, secret, healthz, storage_grants_json, status, installed_at, updated_at
 		FROM installed ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -120,7 +125,7 @@ func listInstalledApps(db *sql.DB) ([]installedApp, error) {
 	var out []installedApp
 	for rows.Next() {
 		var a installedApp
-		if err := rows.Scan(&a.ID, &a.Name, &a.Version, &a.Spec, &a.Port, &a.Unit, &a.Secret, &a.Healthz, &a.Status, &a.InstalledAt, &a.UpdatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Version, &a.Spec, &a.Port, &a.Unit, &a.Secret, &a.Healthz, &a.StorageGrants, &a.Status, &a.InstalledAt, &a.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -133,9 +138,17 @@ func insertInstalledApp(db *sql.DB, a installedApp) error {
 	now := time.Now().Format(time.RFC3339)
 	a.InstalledAt = now
 	a.UpdatedAt = now
-	_, err := db.Exec(`INSERT INTO installed (id, name, version, spec, port, unit, secret, healthz, status, installed_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.ID, a.Name, a.Version, a.Spec, a.Port, a.Unit, a.Secret, a.Healthz, a.Status, a.InstalledAt, a.UpdatedAt)
+	_, err := db.Exec(`INSERT INTO installed (id, name, version, spec, port, unit, secret, healthz, storage_grants_json, status, installed_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.ID, a.Name, a.Version, a.Spec, a.Port, a.Unit, a.Secret, a.Healthz, a.StorageGrants, a.Status, a.InstalledAt, a.UpdatedAt)
+	return err
+}
+
+// updateInstalledAppStorageGrants 升级成功后更新 storage 授权列表（卸载撤销
+// ACL、下次升级 diff 的权威来源），与其它 update 函数同样只动目标列+updated_at。
+func updateInstalledAppStorageGrants(db *sql.DB, id, grantsJSON string) error {
+	_, err := db.Exec(`UPDATE installed SET storage_grants_json = ?, updated_at = ? WHERE id = ?`,
+		grantsJSON, time.Now().Format(time.RFC3339), id)
 	return err
 }
 

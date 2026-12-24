@@ -413,14 +413,15 @@ func handleInstallConfirm(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 
-	if err := provisionApp(reg.executor, id, pkg, app.Port, secret); err != nil {
+	grants, err := provisionApp(reg.executor, id, pkg, app.Port, secret)
+	if err != nil {
 		common.LogAuditRequest(r, auditCategory, "确认安装应用", fmt.Sprintf("%s: %v", id, err), "失败")
 		httpError(w, http.StatusInternalServerError, "安装失败: "+err.Error())
 		return
 	}
 
-	if _, err := reg.db.Exec(`UPDATE installed SET secret=?, status=?, updated_at=? WHERE id=?`,
-		secret, statusInstalled, time.Now().Format(time.RFC3339), id); err != nil {
+	if _, err := reg.db.Exec(`UPDATE installed SET secret=?, status=?, storage_grants_json=?, updated_at=? WHERE id=?`,
+		secret, statusInstalled, encodeStorageGrants(grants), time.Now().Format(time.RFC3339), id); err != nil {
 		httpError(w, http.StatusInternalServerError, "更新台账失败: "+err.Error())
 		return
 	}
@@ -509,20 +510,21 @@ func deprovisionBaseServices(id string) []error {
 // provisionApp 执行 confirm 的全部落地副作用（建用户/目录/unit/daemon-reload/
 // enable/start），均通过 Executor（§3.1-3.2）。任一步失败立即返回错误，
 // 调用方（confirm/upgrade）负责决定是否需要回滚已完成的步骤。
-func provisionApp(exec Executor, id string, pkg *AppPackage, port int, secret string) error {
+// 返回本次判定的 storageGrant 列表，供调用方持久化到 installed.storage_grants_json。
+func provisionApp(exec Executor, id string, pkg *AppPackage, port int, secret string) ([]storageGrant, error) {
 	username := appSystemUser(id)
 	if _, err := exec.AddAppUser(username); err != nil {
 		// 用户可能已存在（重试 confirm 的场景）：LookupUser 能查到就放行，
 		// 查不到才是真失败。
 		if _, _, lookErr := exec.LookupUser(username); lookErr != nil {
-			return fmt.Errorf("创建应用用户失败: %w", err)
+			return nil, fmt.Errorf("创建应用用户失败: %w", err)
 		}
 	}
 	// LookupUser 仅用于确认用户确实存在（ProvisionAppDirs 内部也会校验，
 	// 这里提前查一次给出更早、更明确的错误信息）；uid/gid 本身不再需要——
 	// chown 改由 ProvisionAppDirs/ChownApp 内的收口脚本完成（M1-6b）。
 	if _, _, err := exec.LookupUser(username); err != nil {
-		return fmt.Errorf("查询应用用户失败: %w", err)
+		return nil, fmt.Errorf("查询应用用户失败: %w", err)
 	}
 
 	programDir := appProgramDir(id)
@@ -538,58 +540,58 @@ func provisionApp(exec Executor, id string, pkg *AppPackage, port int, secret st
 	// （脚本内部固定形状，不接受分拆调用）。运行时应用用户对程序目录的
 	// 隔离由 unit 的 ProtectSystem=strict 硬化兜底，不依赖静态属主。
 	if err := exec.ProvisionAppDirs(id); err != nil {
-		return fmt.Errorf("供给应用目录失败: %w", err)
+		return nil, fmt.Errorf("供给应用目录失败: %w", err)
 	}
 	// writeAppFiles 内的 MkdirAllChown(..., -1, -1) 是面板进程直接
 	// os.MkdirAll（非 sudo），programDir 已在上一步 chown 给面板自身
 	// 用户，面板对其下建子目录/写文件天然有权限，无需再走收口脚本。
 	if err := writeAppFiles(exec, programDir, pkg.Files); err != nil {
-		return fmt.Errorf("写入程序文件失败: %w", err)
+		return nil, fmt.Errorf("写入程序文件失败: %w", err)
 	}
 
-	// manifest 声明的 storage 路径：mkdir 走既有 /bin/mkdir -p /data/*
-	// 白名单条目（面板侧已有，storage 路径恒以 /data/ 开头，见
-	// manifest.go 校验），chown 给应用用户则经 ChownApp（M1-6b：裸
-	// chown *:* 任意路径是 root-equivalent，不进白名单）。
-	for _, p := range pkg.Manifest.Permissions.Storage {
-		if err := ensureDirFn(p); err != nil {
-			return fmt.Errorf("创建 storage 路径 %s 失败: %w", p, err)
-		}
-		if err := exec.ChownApp(id, p); err != nil {
-			return fmt.Errorf("设置 storage 路径 %s 属主失败: %w", p, err)
+	// manifest 声明的 storage 路径：判定为 acl 模式（共享文件夹）时经
+	// grant-storage-acl 授予 POSIX ACL，不改属主；chown 模式（非共享
+	// 目录）保持现有 mkdir+chown 行为。fail-closed：判定失败立即中止。
+	grants, err := resolveStorageGrants(pkg.Manifest.Permissions.Storage)
+	if err != nil {
+		return nil, fmt.Errorf("解析 storage 授权失败: %w", err)
+	}
+	for _, g := range grants {
+		if err := applyStorageGrant(exec, id, g); err != nil {
+			return nil, err
 		}
 	}
 
 	extraEnv, err := provisionBaseServices(id, pkg.Manifest.Permissions)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	readWritePaths := append([]string{programDir, dataDir}, pkg.Manifest.Permissions.Storage...)
 	unitContent := buildAppUnit(string(pkg.Files["unit.tpl"]), port, dataDir, secret, username, readWritePaths, extraEnv)
 	unit := appUnitName(id)
 	if err := exec.WriteUnitFile(unit, unitContent); err != nil {
-		return fmt.Errorf("写入 unit 文件失败: %w", err)
+		return nil, fmt.Errorf("写入 unit 文件失败: %w", err)
 	}
 	// unit 指向的程序文件补执行位（写文件统一 0644，ExecStart 二进制必须可执行）
 	if err := markExecutables(programDir, unitContent); err != nil {
-		return fmt.Errorf("标记可执行文件失败: %w", err)
+		return nil, fmt.Errorf("标记可执行文件失败: %w", err)
 	}
 
 	if _, err := exec.DaemonReload(); err != nil {
-		return fmt.Errorf("daemon-reload 失败: %w", err)
+		return nil, fmt.Errorf("daemon-reload 失败: %w", err)
 	}
 	if _, err := exec.EnableUnit(unit); err != nil {
-		return fmt.Errorf("enable 失败: %w", err)
+		return nil, fmt.Errorf("enable 失败: %w", err)
 	}
 	if _, err := exec.StartUnit(unit); err != nil {
-		return fmt.Errorf("start 失败: %w", err)
+		return nil, fmt.Errorf("start 失败: %w", err)
 	}
 
 	if err := waitHealthz(exec, port, pkg.Manifest.Healthz, 30*time.Second); err != nil {
-		return fmt.Errorf("启动后 healthz 未通过: %w", err)
+		return nil, fmt.Errorf("启动后 healthz 未通过: %w", err)
 	}
-	return nil
+	return grants, nil
 }
 
 // writeAppFiles 把 AppPackage.Files（相对路径 -> 内容）落盘到 programDir 下。
@@ -898,13 +900,32 @@ func handleUpgrade(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	}
 
-	if err := upgradeApp(reg.executor, id, *a, pkg); err != nil {
+	newGrants, err := upgradeApp(reg.executor, id, *a, pkg)
+	if err != nil {
 		common.LogAuditRequest(r, auditCategory, "升级应用", fmt.Sprintf("%s: %v（已自动回滚）", id, err), "失败")
 		httpError(w, http.StatusInternalServerError, "升级失败，已自动回滚: "+err.Error())
 		return
 	}
 
 	updateInstalledAppVersion(reg.db, id, pkg.Manifest.Name, pkg.Manifest.Version, pkg.Manifest.Spec, pkg.Manifest.Healthz, statusInstalled)
+
+	// 升级成功：撤销「旧有新无」的 acl 路径授权（新包不再声明的 storage
+	// 路径不该继续保留应用用户 ACL）；失败仅记审计不中断——升级本身已
+	// 成功，撤销失败不构成回滚理由（下次升级/卸载仍会尝试 revoke）。
+	newPaths := map[string]bool{}
+	for _, g := range newGrants {
+		newPaths[g.Path] = true
+	}
+	for _, g := range decodeStorageGrants(a.StorageGrants) {
+		if g.Mode != storageModeACL || newPaths[g.Path] {
+			continue
+		}
+		if err := reg.executor.RevokeStorageACL(id, g.Path); err != nil {
+			common.LogAuditRequest(r, auditCategory, "升级应用", fmt.Sprintf("%s: 撤销 storage ACL 失败: %v", id, err), "失败")
+		}
+	}
+
+	updateInstalledAppStorageGrants(reg.db, id, encodeStorageGrants(newGrants))
 	common.LogAuditRequest(r, auditCategory, "升级应用", fmt.Sprintf("%s: %s -> %s", id, a.Version, pkg.Manifest.Version), "成功")
 	common.EmitEvent("apps", common.EventSuccess, "apps.upgraded", map[string]interface{}{
 		"id": id, "from": a.Version, "to": pkg.Manifest.Version,
@@ -920,16 +941,35 @@ var upgradeHealthzTimeout = 90 * time.Second
 
 // upgradeApp 执行"备份旧程序目录 → 替换 → 重启 → healthz 复核"流程；
 // healthz 未在 upgradeHealthzTimeout 内通过或重启失败，自动回滚
-// （把 .bak 目录移回原位、重启旧版本）后返回错误。
-func upgradeApp(exec Executor, id string, old installedApp, newPkg *AppPackage) error {
+// （把 .bak 目录移回原位、重启旧版本）后返回错误。返回本次判定的
+// storageGrant 列表（供调用方持久化与 diff 撤销旧有新无的 ACL）。
+func upgradeApp(exec Executor, id string, old installedApp, newPkg *AppPackage) ([]storageGrant, error) {
 	programDir := appProgramDir(id)
 	backupDir := programDir + fmt.Sprintf(".bak-%d-%s", time.Now().Unix(), randomSuffix())
 
+	// grants 是本次升级判定的授权列表（成功后由调用方持久化）；
+	// oldACL 记录旧版本已授予的 acl 路径——回滚时只撤销「本次新授予
+	// 且不在旧授权里」的 ACL，旧授权保留（与回滚旧 unit 的语义对齐）。
+	var grants []storageGrant
+	oldACL := map[string]bool{}
+	for _, g := range decodeStorageGrants(old.StorageGrants) {
+		if g.Mode == storageModeACL {
+			oldACL[g.Path] = true
+		}
+	}
+
 	if err := exec.Rename(programDir, backupDir); err != nil {
-		return fmt.Errorf("备份旧程序目录失败: %w", err)
+		return nil, fmt.Errorf("备份旧程序目录失败: %w", err)
 	}
 
 	rollback := func(cause error) error {
+		// 本次新授予、且不在旧授权里的 ACL 随回滚撤销（best-effort），
+		// 旧授权保留——回滚后旧版本继续运行，仍需要这些 ACL。
+		for _, g := range grants {
+			if g.Mode == storageModeACL && !oldACL[g.Path] {
+				exec.RevokeStorageACL(id, g.Path)
+			}
+		}
 		exec.StopUnit(old.Unit)
 		exec.RemoveAll(programDir)
 		if rerr := exec.Rename(backupDir, programDir); rerr != nil {
@@ -947,52 +987,57 @@ func upgradeApp(exec Executor, id string, old installedApp, newPkg *AppPackage) 
 	// 重新创建一个空的程序目录（与原 MkdirAllChown(..., -1, -1) 语义一致，
 	// 数据目录本就已存在，provision 脚本重复 mkdir+chown 不改变其内容）。
 	if err := exec.ProvisionAppDirs(id); err != nil {
-		return rollback(fmt.Errorf("创建新程序目录失败: %w", err))
+		return nil, rollback(fmt.Errorf("创建新程序目录失败: %w", err))
 	}
 	if err := writeAppFiles(exec, programDir, newPkg.Files); err != nil {
-		return rollback(fmt.Errorf("写入新程序文件失败: %w", err))
+		return nil, rollback(fmt.Errorf("写入新程序文件失败: %w", err))
 	}
 
 	if _, _, err := exec.LookupUser(username); err != nil {
-		return rollback(fmt.Errorf("查询应用用户失败: %w", err))
+		return nil, rollback(fmt.Errorf("查询应用用户失败: %w", err))
 	}
 	dataDir := appDataDir(id)
-	for _, p := range newPkg.Manifest.Permissions.Storage {
-		if err := ensureDirFn(p); err != nil {
-			return rollback(fmt.Errorf("创建 storage 路径 %s 失败: %w", p, err))
-		}
-		if err := exec.ChownApp(id, p); err != nil {
-			return rollback(fmt.Errorf("设置 storage 路径 %s 属主失败: %w", p, err))
+	// storage 授权与 provisionApp 同一套判定/落地：acl 模式经
+	// grant-storage-acl 授予，chown 模式保持 mkdir+chown；判定失败
+	// fail-closed 中止升级并回滚。
+	var err error
+	grants, err = resolveStorageGrants(newPkg.Manifest.Permissions.Storage)
+	if err != nil {
+		return nil, rollback(fmt.Errorf("解析 storage 授权失败: %w", err))
+	}
+	for _, g := range grants {
+		if err := applyStorageGrant(exec, id, g); err != nil {
+			return nil, rollback(err)
 		}
 	}
 
 	extraEnv, err := provisionBaseServices(id, newPkg.Manifest.Permissions)
 	if err != nil {
-		return rollback(err)
+		return nil, rollback(err)
 	}
 
 	readWritePaths := append([]string{programDir, dataDir}, newPkg.Manifest.Permissions.Storage...)
 	unitContent := buildAppUnit(string(newPkg.Files["unit.tpl"]), old.Port, dataDir, old.Secret, username, readWritePaths, extraEnv)
 	if err := exec.WriteUnitFile(old.Unit, unitContent); err != nil {
-		return rollback(fmt.Errorf("写入新 unit 文件失败: %w", err))
+		return nil, rollback(fmt.Errorf("写入新 unit 文件失败: %w", err))
 	}
 	// 升级路径同样补执行位（与 provisionApp 一致）
 	if err := markExecutables(programDir, unitContent); err != nil {
-		return rollback(fmt.Errorf("标记可执行文件失败: %w", err))
+		return nil, rollback(fmt.Errorf("标记可执行文件失败: %w", err))
 	}
 	if _, err := exec.DaemonReload(); err != nil {
-		return rollback(fmt.Errorf("daemon-reload 失败: %w", err))
+		return nil, rollback(fmt.Errorf("daemon-reload 失败: %w", err))
 	}
 	if _, err := exec.RestartUnit(old.Unit); err != nil {
-		return rollback(fmt.Errorf("重启新版本失败: %w", err))
+		return nil, rollback(fmt.Errorf("重启新版本失败: %w", err))
 	}
 
 	if err := waitHealthz(exec, old.Port, newPkg.Manifest.Healthz, upgradeHealthzTimeout); err != nil {
-		return rollback(fmt.Errorf("新版本 healthz 未通过: %w", err))
+		return nil, rollback(fmt.Errorf("新版本 healthz 未通过: %w", err))
 	}
 
 	exec.RemoveAll(backupDir)
-	return nil
+	return grants, nil
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -1048,6 +1093,18 @@ func handleAppDelete(w http.ResponseWriter, r *http.Request, id string) {
 	exec.DisableUnit(a.Unit)
 	exec.RemoveAll(systemdUnitPath(a.Unit))
 	exec.DaemonReload()
+	// 撤销 storage ACL 授权必须先于 remove/userdel：revoke 依赖应用用户
+	// 存在（脚本校验 nasapp-<id>），且要把应用属主文件归还共享属主；
+	// 失败仅记审计继续卸载——ACL 残留比用户残留危害小且可由管理员
+	// 用共享目录页重新管理。chown 模式路径不 revoke（无 ACL 条目）。
+	for _, g := range decodeStorageGrants(a.StorageGrants) {
+		if g.Mode != storageModeACL {
+			continue
+		}
+		if err := exec.RevokeStorageACL(id, g.Path); err != nil {
+			common.LogAuditRequest(r, auditCategory, "卸载应用", fmt.Sprintf("%s: 撤销 storage ACL 失败: %v", id, err), "失败")
+		}
+	}
 	// 数据目录属主是 nasapp-<id>，面板（fm）对其无 RemoveAll 权限，与
 	// 程序目录（属主即面板自身 NAS_USER，面板可直接 RemoveAll）一并经
 	// RemoveAppDirs 走 nas-app-provision.sh 收口脚本统一删除（M1-6b）。
