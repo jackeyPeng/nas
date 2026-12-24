@@ -78,7 +78,7 @@
 ### 3. 生命周期接线
 
 - **安装 confirm**：判定为 `acl` 模式 → `ensureDir` 跳过 `mkdir` 之外仍保留（目录缺失时创建，属主先给面板侧，随后 grant 不改属主——共享目录已存在走不到这里）、**不调 `ChownApp`**、调 `exec.GrantStorageACL(id, path)`；`chown` 模式逻辑不变
-- **升级**：重跑同一套判定与授权（幂等对齐）；旧版有、新版没有的 storage 路径 → revoke
+- **升级**：重跑同一套判定与授权（幂等对齐）；旧版有、新版没有的 storage 路径 → revoke；升级失败回滚时撤销本次新授予、且不在旧授权里的 acl 路径（旧授权保留，与回滚旧 unit 对齐）
 - **卸载**：不再先 userdel，顺序为 停止/disable unit → 对 `acl` 模式路径 `revoke-storage-acl` → `remove <id>`（含 userdel）；`chown` 模式路径维持现状（不动）
 - Executor 接口新增 `GrantStorageACL(id, path string) error` / `RevokeStorageACL(id, path string) error`，`defaultExecutor` 走 `SudoExec` 调 provision 脚本；fakeExecutor 记录调用（测试断言命令形状与调用/未调用）
 
