@@ -97,7 +97,7 @@
   "entry": "/",                   // 门户卡打开的相对路径
   "healthz": "/healthz",          // 200 即健康，其余视为故障
   "permissions": {
-    "storage": ["/data/nas1/photos"],  // 池内路径；安装时用户确认，核心建目录+chown 应用用户
+    "storage": ["/data/nas1/photos"],  // 池内路径；安装时用户确认。非共享目录：核心建目录+chown 应用用户；已是共享文件夹：核心不改属主，以 POSIX ACL 授予应用用户读写（见 §3.1）
     "db": "none|sqlite|pgsql",         // pgsql：核心自动建库/账号/授权（库名 = app_<id>）
     "cache": false,                    // true：核心分配 Valkey db 号（0-15 中 4-15 段）
     "mqtt": [],                        // 授权的 MQTT 主题过滤器（发布/订阅分别授权：{"sub":[],"pub":[]}）
@@ -117,7 +117,7 @@
 - 每应用独立系统用户 `nasapp-<id>`（无登录 shell）
 - 程序目录 `/var/lib/nas/apps/<id>/`（应用用户只读）——升级时整体替换
 - 数据目录 `/var/lib/nas/apps-data/<id>/`（应用用户可写）——升级保留、卸载按用户选择
-- manifest 声明的 storage 路径：核心创建并 chown 应用用户
+- manifest 声明的 storage 路径：若路径不是面板已管理的共享文件夹（folders.db 中无同路径行）→ 核心创建目录并 chown 应用用户；若是已管理的共享文件夹 → 核心不改该目录的属主/权限位，仅以 POSIX ACL 授予 nasapp-<id> 读写（含默认 ACL 继承与存量内容）。共享目录不可判定（folders.db 读取失败）时 fail-closed 拒绝安装。卸载时撤销 ACL，并把应用创建（属主 nasapp-<id>）的文件归还共享属主；共享目录与其文件不删除，各协议访问规则不变
 
 ### 3.2 unit 模板（unit.tpl）
 - 服务名固定 `nas-app-<id>.service`；`User=nasapp-<id>`
@@ -128,7 +128,7 @@
 - `POST /api/apps/install`（上传包或市场源 URL）→ 验签 → 解包 → 权限确认（两步：install 返回待确认权限清单 → `POST /api/apps/install/<id>/confirm`）→ 建用户/目录/unit → 启动 → healthz 首过 → 门户卡点亮
 - `POST /api/apps/<id>/start|stop|restart`
 - `POST /api/apps/<id>/upgrade`（新包验签 → 旧程序目录备份 → 替换 → 失败自动回滚）
-- `DELETE /api/apps/<id>`（body 带 `keepData: bool`）
+- `DELETE /api/apps/<id>`（body 带 `keepData: bool`）（先撤销 storage ACL 授权再删用户）
 - `GET /api/apps`（列表：安装态/运行态/版本/健康）；`GET /api/apps/<id>`（详情含资源用量）
 
 ### 3.4 端口分配
