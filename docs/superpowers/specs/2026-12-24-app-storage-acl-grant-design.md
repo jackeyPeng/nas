@@ -1,6 +1,6 @@
 # 应用 storage 共享目录 ACL 授权设计
 
-> 状态：待用户确认（2026-12-24）
+> 状态：已落地并通过真机验收（2026-12-24；实施与验收记录见 `docs/plans/2026-12-24-app-storage-acl-grant-record.md`）
 > 对应：TODO #21 缺口 f「应用用户 ↔ 共享目录权限模型对接」、#23 下载中心前置
 > 基线：`8c51a65`
 
@@ -127,6 +127,6 @@
 
 ## 风险与待真机确认
 
-- Samba 新建文件对默认 ACL 的继承与 mask 行为（真机实测确认，不成立则回看 Samba `inherit acls` 参数）
+- ~~Samba 新建文件对默认 ACL 的继承与 mask 行为~~ → **真机证实并已修**（`fcf9f3d`）：`create mask = 0700` 会把 ACL mask 压成 `---`，必须在托管共享段统一加 `inherit acls = yes`（`buildSambaManagedBlock`，所有托管共享生效；无默认 ACL 的共享无行为变化）
 - 存量 `-R` 对大目录耗时长（一次性；仅在共享目录已含大量历史文件时）
-- NFS 侧 POSIX ACL 生效性（客户端/服务端语义）
+- NFS 侧 POSIX ACL 生效性（客户端/服务端语义；本次真机未启用 NFS 导出，未验证）

@@ -529,7 +529,7 @@ Web 面板内一键检查更新、下载、升级 nas-panel，无需 SSH 登录�
 - [ ] 应用资源限额按应用定制（MemoryMax/CPU 现为统一值）
 - [ ] `permissions.requires`（如 `ai-runtime`）落地校验（现仅校验并提示）
 - [ ] 市场第三方提交/签名准入流程（二期）
-- [ ] 应用用户 ↔ 共享目录权限模型对接：manifest `storage` 现由核心整目录 chown 给 `nasapp-<id>`，与 #30「按用户 × 文件夹 × 协议」的属主/授权共存规则未定义（#23 下载目录的硬前置）
+- [x] 应用用户 ↔ 共享目录权限模型对接：manifest `storage` 现由核心整目录 chown 给 `nasapp-<id>`，与 #30「按用户 × 文件夹 × 协议」的属主/授权共存规则未定义（#23 下载目录的硬前置）——✅ 2026-12-24 落地并真机验收：storage 路径命中 folders.db 共享文件夹时改 POSIX ACL 授权（不 chown、卸载撤销+归还属主），未命中保持 chown；托管共享统一 `inherit acls = yes`；记录 `docs/plans/2026-12-24-app-storage-acl-grant-record.md`
 
 ---
 
@@ -580,7 +580,7 @@ BT/磁力链接/P2P 下载，下载完成自动落入指定共享目录。定位
 - 白名单校验限定在已配置共享目录范围内
 
 **待办**:
-- [ ] 前置：应用用户与共享目录权限模型对接（#21 缺口条目）
+- [x] 前置：应用用户与共享目录权限模型对接（#21 缺口条目）——✅ 已落地（2026-12-24，见 `docs/plans/2026-12-24-app-storage-acl-grant-record.md`）：共享目录 storage 走 POSIX ACL 授权，不 chown 原属主
 - [ ] 应用包：aria2 + 前端 + manifest.json（storage 声明专用下载共享目录、port、healthz、dataDir）+ unit.tpl
 - [ ] aria2 RPC API 封装（添加/暂停/删除/查询任务）
 - [ ] 前端任务列表页 + 添加任务弹窗（应用自己的前端，相对路径）
