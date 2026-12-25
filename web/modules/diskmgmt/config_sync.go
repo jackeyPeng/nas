@@ -390,10 +390,16 @@ func buildSambaManagedBlock(metas []FolderMeta, nasUser string) string {
 
 		writeMode, writeList, validLine := smbManagedLines(m, nasUser)
 
+		// inherit acls = yes：建文件时保留默认 ACL（不按 create mask 把 ACL
+		// mask 压成 0）。应用 storage 共享目录的 ACL 授权依赖它——真机实测
+		// 私有共享 create mask=0700 时默认 ACL 里 nasapp-<id> 条目变成
+		// effective:---，应用读不到 SMB 新建文件；开启后无默认 ACL 的共享
+		// 行为不变（无条目可继承，mask 仍由 mode 决定）。
 		sb.WriteString(fmt.Sprintf(`
 [%s]
    path = %s
    browseable = yes
+   inherit acls = yes
    %s
 %s%s   create mask = %s
    directory mask = %s
