@@ -1,6 +1,6 @@
 # 下载中心应用（aria2）设计
 
-> 状态：待用户确认（2026-12-25）
+> 状态：已落地并通过真机验收（2026-12-28；实施与验收记录见 `docs/plans/2026-12-25-download-center-record.md`）
 > 对应：TODO #23「下载功能（BT/P2P）【插件候选】」
 > 前置（已落地）：TODO #21 缺口 f 应用 storage 共享目录 ACL 授权（2026-12-24，`docs/plans/2026-12-24-app-storage-acl-grant-record.md`）
 > 基线：`c57ede8`
