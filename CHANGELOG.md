@@ -4,6 +4,15 @@
 
 （暂无）
 
+## 2026-12-28 - v1.5.0-beta.4 双档位 + 应用平台增强 + 下载中心
+
+- feat(edition): 双档位统一为 `NAS_EDITION=nas|hub`（纯 NAS 版 / 家庭数字中心版，旧值 home/server 兼容）；纯 NAS 版不注册应用与基座路由（API 404）；`/api/version` 返回 edition
+- feat(apps-platform): Provider/Runtime/Orchestrator 状态机与操作持久化；应用 storage 命中共享文件夹时走 POSIX ACL 授权（不改属主、SMB 双向可读，卸载撤销），托管共享统一 inherit acls
+- feat(downloader): 下载中心应用 1.0.0（aria2 内核）——磁力/HTTP/种子任务、任务控制、全局限速与时段限速、做种策略、重启续传、amd64/arm64 打包
+- feat(module-registry): LifecycleModule 元数据 + `GET /api/modules`，首批 version/hardware/health/vault 迁移
+- fix(filemgmt): 回收站嵌套路径恢复残留目录属主修复；fix(scripts): mkapp 交叉打包按宿主架构生成 icon/签名
+- test: 回收站 / ACL / 下载中心真机验收；测试进程禁真实 sudo/宿主写
+
 ## 2026-11-27 - v1.5.0-beta.3 存储安全与降权建池修复
 
 - fix(storage): 存储池、目录、权限、配额、上传覆盖和跨文件系统复制失败路径加固；不安全重置入口 fail-closed，避免无法证明纳管范围时执行磁盘破坏操作
