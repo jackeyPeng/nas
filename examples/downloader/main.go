@@ -57,6 +57,7 @@ func main() {
 	}
 
 	backend := &aria2ClientBackend{client: proc.Client()}
+	go runLimitScheduler(ctx, backend, settingsPath, 30*time.Second, time.Now)
 	apiSrv := newAPIServer(secret, backend, settingsPath, storageDir, uiAssets)
 
 	mux := http.NewServeMux()

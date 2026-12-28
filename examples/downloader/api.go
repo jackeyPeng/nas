@@ -107,7 +107,7 @@ type aria2Backend interface {
 	addTorrent(ctx context.Context, b64 string, dir string, seedOpts map[string]string) (string, error)
 	taskOp(ctx context.Context, gid string, op string) error
 	bulk(ctx context.Context, op string) error
-	applyLimits(ctx context.Context, s Settings) error
+	applyLimits(ctx context.Context, downKiB, upKiB int) error
 	healthy(ctx context.Context) bool
 	version(ctx context.Context) (string, error)
 }
@@ -317,13 +317,8 @@ func (b *aria2ClientBackend) bulk(ctx context.Context, op string) error {
 	}
 }
 
-func (b *aria2ClientBackend) applyLimits(ctx context.Context, s Settings) error {
-	opts := s.limitOptions()
-	anyOpts := map[string]string{
-		"max-download-limit": opts["max-download-limit"],
-		"max-upload-limit":   opts["max-upload-limit"],
-	}
-	_, err := b.client.call(ctx, "aria2.changeGlobalOption", anyOpts)
+func (b *aria2ClientBackend) applyLimits(ctx context.Context, downKiB, upKiB int) error {
+	_, err := b.client.call(ctx, "aria2.changeGlobalOption", limitOptionsFor(downKiB, upKiB))
 	return err
 }
 
@@ -437,6 +432,7 @@ func (s *apiServer) handleState(w http.ResponseWriter, r *http.Request) {
 
 	version, _ := s.backend.version(ctx)
 
+	downKiB, upKiB, scheduleActive := effectiveLimits(settings, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"version":     version,
@@ -444,6 +440,11 @@ func (s *apiServer) handleState(w http.ResponseWriter, r *http.Request) {
 		"dirWritable": s.dirWritable(),
 		"settings":    settings,
 		"globalStat":  stat,
+		"effective": map[string]any{
+			"downloadKiB":    downKiB,
+			"uploadKiB":      upKiB,
+			"scheduleActive": scheduleActive,
+		},
 	})
 }
 
@@ -628,7 +629,8 @@ func (s *apiServer) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "保存设置失败: "+err.Error())
 		return
 	}
-	if err := s.backend.applyLimits(r.Context(), newSettings); err != nil {
+	downKiB, upKiB, _ := effectiveLimits(newSettings, time.Now())
+	if err := s.backend.applyLimits(r.Context(), downKiB, upKiB); err != nil {
 		writeJSONError(w, http.StatusBadGateway, "应用限速失败: "+err.Error())
 		return
 	}

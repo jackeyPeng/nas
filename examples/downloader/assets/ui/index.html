@@ -33,11 +33,11 @@
   }
   section h2 { font-size: 14px; margin: 0 0 12px; color: #333; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-  input[type=text], input[type=number] {
+  input[type=text], input[type=number], input[type=time] {
     border: 1px solid #d2d2d7; border-radius: 8px; padding: 8px 10px; font-size: 13px;
   }
   input[type=text] { flex: 1 1 260px; min-width: 200px; }
-  input[type=number] { width: 120px; }
+  input[type=number], input[type=time] { width: 120px; }
   button {
     border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px;
     cursor: pointer; background: #0a7cff; color: #fff; transition: opacity .15s;
@@ -65,6 +65,7 @@
     <h1>⬇️ 下载中心</h1>
     <span class="stat" id="speedStat"></span>
     <span class="stat" id="countStat"></span>
+    <span class="stat" id="effectiveStat"></span>
   </header>
   <div id="warnBar"></div>
   <div id="errBar"></div>
@@ -128,6 +129,25 @@
           <label>做种时长 (分钟，0=不限)</label>
           <input type="number" id="seedTimeMin" min="0">
         </div>
+        <div>
+          <label><input type="checkbox" id="scheduleEnabled"> 启用时段限速</label>
+        </div>
+        <div>
+          <label>时段开始</label>
+          <input type="time" id="scheduleStart">
+        </div>
+        <div>
+          <label>时段结束</label>
+          <input type="time" id="scheduleEnd">
+        </div>
+        <div>
+          <label>时段内下载限速 (KiB/s，0=不限)</label>
+          <input type="number" id="scheduleDownloadKiB" min="0">
+        </div>
+        <div>
+          <label>时段内上传限速 (KiB/s，0=不限)</label>
+          <input type="number" id="scheduleUploadKiB" min="0">
+        </div>
       </div>
       <button id="saveSettingsBtn">保存设置</button>
     </section>
@@ -174,12 +194,22 @@
           '↓ ' + fmtBytes(gs.downloadSpeed) + '  ↑ ' + fmtBytes(gs.uploadSpeed);
         document.getElementById('countStat').textContent =
           '活动 ' + (gs.numActive || 0) + ' / 等待 ' + (gs.numWaiting || 0) + ' / 已停止 ' + (gs.numStopped || 0);
+        var effective = data.effective || {};
+        function fmtLimit(kib) { return kib ? kib + ' KiB/s' : '不限'; }
+        document.getElementById('effectiveStat').textContent =
+          '当前生效：↓' + fmtLimit(effective.downloadKiB) + ' ↑' + fmtLimit(effective.uploadKiB) +
+          (effective.scheduleActive ? '（时段限速中）' : '');
 
         if (data.settings) {
           document.getElementById('maxDownloadKiB').value = data.settings.maxDownloadKiB;
           document.getElementById('maxUploadKiB').value = data.settings.maxUploadKiB;
           document.getElementById('seedRatio').value = data.settings.seedRatio;
           document.getElementById('seedTimeMin').value = data.settings.seedTimeMin;
+          document.getElementById('scheduleEnabled').checked = !!data.settings.scheduleEnabled;
+          document.getElementById('scheduleStart').value = data.settings.scheduleStart || '09:00';
+          document.getElementById('scheduleEnd').value = data.settings.scheduleEnd || '23:00';
+          document.getElementById('scheduleDownloadKiB').value = data.settings.scheduleDownloadKiB || 0;
+          document.getElementById('scheduleUploadKiB').value = data.settings.scheduleUploadKiB || 0;
         }
       }).catch(function (err) { showError(err.message); });
     }
@@ -339,7 +369,12 @@
         maxDownloadKiB: parseInt(document.getElementById('maxDownloadKiB').value, 10) || 0,
         maxUploadKiB: parseInt(document.getElementById('maxUploadKiB').value, 10) || 0,
         seedRatio: parseFloat(document.getElementById('seedRatio').value) || 0,
-        seedTimeMin: parseInt(document.getElementById('seedTimeMin').value, 10) || 0
+        seedTimeMin: parseInt(document.getElementById('seedTimeMin').value, 10) || 0,
+        scheduleEnabled: document.getElementById('scheduleEnabled').checked,
+        scheduleStart: document.getElementById('scheduleStart').value,
+        scheduleEnd: document.getElementById('scheduleEnd').value,
+        scheduleDownloadKiB: parseInt(document.getElementById('scheduleDownloadKiB').value, 10) || 0,
+        scheduleUploadKiB: parseInt(document.getElementById('scheduleUploadKiB').value, 10) || 0
       };
       fetch('./api/settings', {
         method: 'POST',

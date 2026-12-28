@@ -30,7 +30,7 @@ type fakeBackend struct {
 	addTorrentCalls []addTorrentCall
 	opCalls         []opCall
 	bulkCalls       []string
-	limitsCalls     []Settings
+	limitsCalls     []limitsCall
 
 	addURIErr     error
 	addTorrentErr error
@@ -54,6 +54,11 @@ type addTorrentCall struct {
 type opCall struct {
 	gid string
 	op  string
+}
+
+type limitsCall struct {
+	downKiB int
+	upKiB   int
 }
 
 func newFakeBackend() *fakeBackend {
@@ -97,8 +102,8 @@ func (f *fakeBackend) bulk(ctx context.Context, op string) error {
 	return f.bulkErr
 }
 
-func (f *fakeBackend) applyLimits(ctx context.Context, s Settings) error {
-	f.limitsCalls = append(f.limitsCalls, s)
+func (f *fakeBackend) applyLimits(ctx context.Context, downKiB, upKiB int) error {
+	f.limitsCalls = append(f.limitsCalls, limitsCall{downKiB: downKiB, upKiB: upKiB})
 	return f.limitsErr
 }
 
@@ -234,6 +239,10 @@ func TestHandleState(t *testing.T) {
 	}
 	if _, ok := resp["dirWritable"].(bool); !ok {
 		t.Errorf("dirWritable 应为 bool")
+	}
+	effective, ok := resp["effective"].(map[string]any)
+	if !ok || effective["downloadKiB"] != float64(0) || effective["uploadKiB"] != float64(0) || effective["scheduleActive"] != false {
+		t.Errorf("effective 应回显当前基础限速，got %#v", resp["effective"])
 	}
 }
 
@@ -469,7 +478,7 @@ func TestHandleSettingsValid(t *testing.T) {
 	if len(fb.limitsCalls) != 1 {
 		t.Fatalf("应调用一次 applyLimits, got %d", len(fb.limitsCalls))
 	}
-	if fb.limitsCalls[0] != newSettings {
+	if fb.limitsCalls[0] != (limitsCall{downKiB: 100, upKiB: 50}) {
 		t.Errorf("applyLimits 参数不一致: %+v", fb.limitsCalls[0])
 	}
 
@@ -481,6 +490,24 @@ func TestHandleSettingsValid(t *testing.T) {
 	}
 	if resp.Settings != newSettings {
 		t.Errorf("响应 settings 不一致: %+v", resp.Settings)
+	}
+}
+
+func TestHandleSettingsAppliesEffectiveScheduledLimits(t *testing.T) {
+	fb := newFakeBackend()
+	_, mux := newTestServer(t, fb)
+	now := time.Now()
+	newSettings := Settings{MaxDownloadKiB: 100, MaxUploadKiB: 50, ScheduleEnabled: true, ScheduleStart: now.Format("15:04"), ScheduleEnd: now.Add(2 * time.Minute).Format("15:04"), ScheduleDownloadKiB: 20, ScheduleUploadKiB: 10}
+	body, _ := json.Marshal(newSettings)
+	rec := signedRequest(t, mux, http.MethodPost, "/api/settings", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("合法时段设置应 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(fb.limitsCalls) != 1 {
+		t.Fatalf("应调用一次 applyLimits, got %d", len(fb.limitsCalls))
+	}
+	if got := fb.limitsCalls[0]; got != (limitsCall{downKiB: 20, upKiB: 10}) {
+		t.Errorf("applyLimits 应使用时段生效值, got %+v", got)
 	}
 }
 
