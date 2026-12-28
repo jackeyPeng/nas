@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# fetch-aria2.sh 下载 aria2 静态二进制（musl 静态构建，无共享库依赖）到
+# assets/aria2c，供 aria2.go 的 //go:embed assets/aria2c 嵌入。固定版本
+# URL + sha256 强校验，任一环节失败即非零退出，不猜测、不降级。
+#
+# 来源：abcfy2/aria2-static-build release 1.37.0
+#   https://github.com/abcfy2/aria2-static-build/releases/tag/1.37.0
+# aria2 本身 1.37.0 源码（GPL-2.0-or-later）：
+#   https://github.com/aria2/aria2/releases/tag/release-1.37.0
+set -euo pipefail
+cd "$(dirname "$0")"
+
+ARIA2_ZIP_URL="https://github.com/abcfy2/aria2-static-build/releases/download/1.37.0/aria2-x86_64-linux-musl_static.zip"
+ARIA2_ZIP_SHA256="e0a09b12ef67f35f8a8e4fdddbec851d235b7c31da549d0578bff459032b499a"
+
+mkdir -p assets
+
+curl -fsSL -o assets/aria2c.zip "$ARIA2_ZIP_URL"
+echo "${ARIA2_ZIP_SHA256}  assets/aria2c.zip" | sha256sum -c -
+
+unzip -p assets/aria2c.zip aria2c > assets/aria2c
+chmod 0755 assets/aria2c
+rm -f assets/aria2c.zip
+
+echo "已下载并校验 aria2c -> assets/aria2c"

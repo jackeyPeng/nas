@@ -135,3 +135,8 @@ tmp/
 *.patch
 nas-local-backup.patch
 nas-local-head.txt
+
+# downloader 应用：预取的静态 aria2c 二进制及其下载压缩包（见
+# examples/downloader/fetch-aria2.sh），构建资产，不入库。
+examples/downloader/assets/aria2c
+examples/downloader/assets/aria2c.zip

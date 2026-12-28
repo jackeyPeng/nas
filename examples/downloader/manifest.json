@@ -1,0 +1,28 @@
+{
+  "id": "downloader",
+  "name": "下载中心",
+  "icon": "icon.png",
+  "version": "1.0.0",
+  "spec": "1.0",
+  "minCoreVersion": "1.5.0",
+  "port": 18003,
+  "entry": "/apps/downloader/",
+  "healthz": "/apps/downloader/healthz",
+  "permissions": {
+    "storage": [
+      "/data/nas1/downloads"
+    ],
+    "db": "none",
+    "cache": false,
+    "mqtt": {
+      "sub": [],
+      "pub": []
+    },
+    "notifications": false,
+    "requires": []
+  },
+  "dataDir": true,
+  "upgrade": {
+    "minUpgradeFrom": "1.0.0"
+  }
+}
