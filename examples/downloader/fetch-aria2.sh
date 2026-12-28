@@ -10,8 +10,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-ARIA2_ZIP_URL="https://github.com/abcfy2/aria2-static-build/releases/download/1.37.0/aria2-x86_64-linux-musl_static.zip"
-ARIA2_ZIP_SHA256="e0a09b12ef67f35f8a8e4fdddbec851d235b7c31da549d0578bff459032b499a"
+ARCH="${1:-amd64}"
+case "$ARCH" in
+    amd64)
+        ARIA2_ZIP_URL="https://github.com/abcfy2/aria2-static-build/releases/download/1.37.0/aria2-x86_64-linux-musl_static.zip"
+        ARIA2_ZIP_SHA256="e0a09b12ef67f35f8a8e4fdddbec851d235b7c31da549d0578bff459032b499a"
+        ;;
+    arm64|aarch64)
+        ARCH="arm64"
+        ARIA2_ZIP_URL="https://github.com/abcfy2/aria2-static-build/releases/download/1.37.0/aria2-aarch64-linux-musl_static.zip"
+        ARIA2_ZIP_SHA256="0c681a89a40e0f82d1f5137608e86257eb0af201459c002941ea098f2b8c26b6"
+        ;;
+    *)
+        echo "用法: $0 [amd64|arm64]" >&2
+        exit 2
+        ;;
+esac
 
 mkdir -p assets
 
@@ -43,4 +57,4 @@ chmod 0755 "$TMP_ARC"
 mv -f "$TMP_ARC" assets/aria2c
 rm -f assets/aria2c.zip
 
-echo "已下载并校验 aria2c -> assets/aria2c"
+echo "已下载并校验 aria2c (${ARCH}) -> assets/aria2c"

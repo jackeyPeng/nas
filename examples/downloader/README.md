@@ -20,6 +20,8 @@ ACL 授权；如果没有预先建好这个共享文件夹，下载目录会退�
 - **任务控制**：单个任务暂停 / 继续 / 删除（进行中/等待中任务强制删除，
   已停止任务清除记录）；批量「全部暂停」「全部继续」「清空已停止」。
 - **全局限速**：下载/上传速度上限（KiB/s，0 表示不限）。
+- **时段限速**：可设定每日限速时段（支持跨午夜），时段内使用独立的下载/上传
+  上限。
 - **做种策略**：比率上限 / 时长上限，作用于新建任务的默认选项（已有任务
   不受影响）。
 - 下载目录固定为 `/data/nas1/downloads`；任务状态（session）落在应用数据
@@ -59,7 +61,7 @@ assets/ui/     内嵌单页前端（HTML/CSS/JS 全内联，无第三方 CDN）
 ## 给开发者：aria2c 二进制获取
 
 `assets/aria2c` 不随本仓库提交（14MB 二进制，`.gitignore` 已排除），构建
-前需要本机先执行：
+前需要按目标架构执行脚本。该文件会被目标架构的二进制覆盖，不应提交：
 
 ```bash
 cd examples/downloader
@@ -72,7 +74,19 @@ bash fetch-aria2.sh
   （`aria2-x86_64-linux-musl_static.zip`，musl 静态构建，无共享库依赖）
 - 压缩包 sha256：`e0a09b12ef67f35f8a8e4fdddbec851d235b7c31da549d0578bff459032b499a`
 - aria2 本体 1.37.0 源码（**GPL-2.0-or-later**）：
-  [aria2/aria2 release-1.37.0](https://github.com/aria2/aria2/releases/tag/release-1.37.0)
+   [aria2/aria2 release-1.37.0](https://github.com/aria2/aria2/releases/tag/release-1.37.0)
+
+### 多架构打包
+
+默认参数为 `amd64`；为 arm64 目标包先下载对应的 aria2c，再交叉编译打包：
+
+```bash
+bash examples/downloader/fetch-aria2.sh arm64
+GOARCH=arm64 bash scripts/mkapp.sh examples/downloader <出包路径> --dev-key
+```
+
+`aarch64` 可作为 `arm64` 的别名。amd64 产物已经过真机验收；arm64 产物目前
+仅完成 ELF 架构检查，仍需在 arm64 真机完成运行验收。
 
 本应用以独立可执行文件的形式在运行时 `exec` 该二进制（Go 代码在提取后用
 `os/exec` 启动子进程，不链接、不静态编译进同一进程），与本应用自身的 Go
