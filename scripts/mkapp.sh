@@ -131,7 +131,9 @@ if [ -f "$APP_DIR/icon.png" ]; then
     cp "$APP_DIR/icon.png" "$PKG_DIR/icon.png"
 elif [ -f "$APP_DIR/tools/genicon.go" ]; then
     info "生成 icon.png（tools/genicon.go）..."
-    (cd "$APP_DIR" && go run tools/genicon.go "$PKG_DIR/icon.png")
+    # 工具脚本（genicon）必须按宿主架构运行：交叉打包（GOARCH=arm64）时
+    # 不能把目标架构传给 go run，否则 exec format error。
+    (cd "$APP_DIR" && GOARCH="$(go env GOHOSTARCH)" GOOS="$(go env GOHOSTOS)" go run tools/genicon.go "$PKG_DIR/icon.png")
 else
     error "缺少 icon.png，且无 tools/genicon.go 可生成"
 fi
@@ -151,7 +153,8 @@ ok "摘要: $SHA_FILE ($(cat "$SHA_FILE"))"
 # ── ed25519 签名（scripts/appsign，§1「ed25519 签名（对 tar.gz 的 detached
 #    signature；验签公钥编译进核心）」） ──────────────────────────
 SIG_FILE="${OUT_TARBALL}.sig"
-(cd "$REPO_ROOT" && go run scripts/appsign/main.go sign "$OUT_TARBALL" "$KEY_FILE" "$SIG_FILE")
+# 签名器同理按宿主架构运行（交叉打包时 GOARCH=arm64 不能用于 go run）。
+(cd "$REPO_ROOT" && GOARCH="$(go env GOHOSTARCH)" GOOS="$(go env GOHOSTOS)" go run scripts/appsign/main.go sign "$OUT_TARBALL" "$KEY_FILE" "$SIG_FILE")
 ok "签名: $SIG_FILE"
 
 echo ""
