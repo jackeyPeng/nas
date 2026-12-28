@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>下载中心</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+    margin: 0; color: #1d1d1f; background: #f5f5f7;
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 12px 20px; background: #fff; border-bottom: 1px solid #e5e5ea;
+  }
+  header h1 { font-size: 16px; margin: 0; flex: 0 0 auto; }
+  header .stat { color: #555; font-size: 13px; }
+  #warnBar {
+    display: none; padding: 8px 20px; background: #fff6da; color: #8a6300;
+    font-size: 13px; border-bottom: 1px solid #f0dd9e;
+  }
+  #errBar {
+    display: none; padding: 8px 20px; background: #ffe3e0; color: #a3261b;
+    font-size: 13px; border-bottom: 1px solid #f5c2bd;
+  }
+  main { padding: 16px 20px 40px; max-width: 980px; margin: 0 auto; }
+  section {
+    background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  }
+  section h2 { font-size: 14px; margin: 0 0 12px; color: #333; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  input[type=text], input[type=number] {
+    border: 1px solid #d2d2d7; border-radius: 8px; padding: 8px 10px; font-size: 13px;
+  }
+  input[type=text] { flex: 1 1 260px; min-width: 200px; }
+  input[type=number] { width: 120px; }
+  button {
+    border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px;
+    cursor: pointer; background: #0a7cff; color: #fff; transition: opacity .15s;
+  }
+  button:hover { opacity: .85; }
+  button.danger { background: #e13c3c; }
+  button.ghost { background: transparent; color: #0a7cff; border: 1px solid #0a7cff; }
+  button.sm { padding: 4px 10px; font-size: 12px; }
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs button { background: #eee; color: #333; }
+  .tabs button.active { background: #0a7cff; color: #fff; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
+  th { color: #888; font-weight: 500; }
+  .bar { background: #eee; border-radius: 6px; height: 8px; overflow: hidden; width: 100px; }
+  .bar > div { background: #0a7cff; height: 100%; }
+  .ops button { margin-right: 4px; }
+  .empty { color: #999; padding: 20px 0; text-align: center; font-size: 13px; }
+  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .settings-grid label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>⬇️ 下载中心</h1>
+    <span class="stat" id="speedStat"></span>
+    <span class="stat" id="countStat"></span>
+  </header>
+  <div id="warnBar"></div>
+  <div id="errBar"></div>
+
+  <main>
+    <section>
+      <h2>添加任务</h2>
+      <div class="row">
+        <input type="text" id="uriInput" placeholder="磁力链接 magnet:... 或 HTTP/HTTPS 直链">
+        <button id="addUriBtn">添加</button>
+        <button class="ghost" id="chooseTorrentBtn">上传种子文件 (.torrent)</button>
+        <input type="file" id="torrentInput" accept=".torrent" hidden>
+      </div>
+    </section>
+
+    <section>
+      <h2>任务列表</h2>
+      <div class="tabs">
+        <button data-status="active" class="active">进行中</button>
+        <button data-status="waiting">等待中</button>
+        <button data-status="stopped">已停止</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>文件名</th>
+            <th>进度</th>
+            <th>速度</th>
+            <th>ETA</th>
+            <th>连接/做种</th>
+            <th>比率</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="taskBody"></tbody>
+      </table>
+      <div class="empty" id="taskEmpty" style="display:none">暂无任务</div>
+      <div class="row" style="margin-top:12px">
+        <button class="ghost" id="pauseAllBtn">全部暂停</button>
+        <button class="ghost" id="unpauseAllBtn">全部继续</button>
+        <button class="ghost" id="clearStoppedBtn">清空已停止</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>设置</h2>
+      <div class="settings-grid">
+        <div>
+          <label>下载限速 (KiB/s，0=不限)</label>
+          <input type="number" id="maxDownloadKiB" min="0">
+        </div>
+        <div>
+          <label>上传限速 (KiB/s，0=不限)</label>
+          <input type="number" id="maxUploadKiB" min="0">
+        </div>
+        <div>
+          <label>做种比率 (0=不限)</label>
+          <input type="number" id="seedRatio" min="0" step="0.1">
+        </div>
+        <div>
+          <label>做种时长 (分钟，0=不限)</label>
+          <input type="number" id="seedTimeMin" min="0">
+        </div>
+      </div>
+      <button id="saveSettingsBtn">保存设置</button>
+    </section>
+  </main>
+
+  <script>
+    var currentStatus = 'active';
+
+    function showError(msg) {
+      var bar = document.getElementById('errBar');
+      bar.textContent = msg;
+      bar.style.display = 'block';
+      setTimeout(function () { bar.style.display = 'none'; }, 4000);
+    }
+
+    function fmtBytes(n) {
+      n = n || 0;
+      if (n < 1024) return n + ' B/s';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KiB/s';
+      return (n / 1024 / 1024).toFixed(1) + ' MiB/s';
+    }
+
+    function fmtEta(sec) {
+      if (sec == null || sec < 0) return '-';
+      if (sec < 60) return sec + 's';
+      if (sec < 3600) return Math.floor(sec / 60) + 'm';
+      return Math.floor(sec / 3600) + 'h' + Math.floor((sec % 3600) / 60) + 'm';
+    }
+
+    function refreshState() {
+      return fetch('./api/state').then(function (r) {
+        if (!r.ok) throw new Error('状态加载失败: ' + r.status);
+        return r.json();
+      }).then(function (data) {
+        var warn = document.getElementById('warnBar');
+        if (data.dirWritable === false) {
+          warn.textContent = '下载目录不可写：请先在「存储管理」创建共享文件夹 downloads（路径 ' + data.dir + '），再重装或重启本应用。';
+          warn.style.display = 'block';
+        } else {
+          warn.style.display = 'none';
+        }
+        var gs = data.globalStat || {};
+        document.getElementById('speedStat').textContent =
+          '↓ ' + fmtBytes(gs.downloadSpeed) + '  ↑ ' + fmtBytes(gs.uploadSpeed);
+        document.getElementById('countStat').textContent =
+          '活动 ' + (gs.numActive || 0) + ' / 等待 ' + (gs.numWaiting || 0) + ' / 已停止 ' + (gs.numStopped || 0);
+
+        if (data.settings) {
+          document.getElementById('maxDownloadKiB').value = data.settings.maxDownloadKiB;
+          document.getElementById('maxUploadKiB').value = data.settings.maxUploadKiB;
+          document.getElementById('seedRatio').value = data.settings.seedRatio;
+          document.getElementById('seedTimeMin').value = data.settings.seedTimeMin;
+        }
+      }).catch(function (err) { showError(err.message); });
+    }
+
+    function renderTasks(tasks) {
+      var body = document.getElementById('taskBody');
+      var empty = document.getElementById('taskEmpty');
+      body.innerHTML = '';
+      if (!tasks || tasks.length === 0) {
+        empty.style.display = 'block';
+        return;
+      }
+      empty.style.display = 'none';
+      tasks.forEach(function (t) {
+        var tr = document.createElement('tr');
+        var pct = t.totalLength > 0 ? Math.floor(100 * t.completedLength / t.totalLength) : 0;
+
+        var tdName = document.createElement('td');
+        tdName.textContent = t.fileName || t.gid;
+        tr.appendChild(tdName);
+
+        var tdProgress = document.createElement('td');
+        var bar = document.createElement('div');
+        bar.className = 'bar';
+        var fill = document.createElement('div');
+        fill.style.width = pct + '%';
+        bar.appendChild(fill);
+        tdProgress.appendChild(bar);
+        var pctLabel = document.createElement('span');
+        pctLabel.textContent = ' ' + pct + '%';
+        pctLabel.style.fontSize = '11px';
+        tdProgress.appendChild(pctLabel);
+        tr.appendChild(tdProgress);
+
+        var tdSpeed = document.createElement('td');
+        tdSpeed.textContent = '↓' + fmtBytes(t.downloadSpeed) + ' ↑' + fmtBytes(t.uploadSpeed);
+        tr.appendChild(tdSpeed);
+
+        var tdEta = document.createElement('td');
+        tdEta.textContent = fmtEta(t.eta);
+        tr.appendChild(tdEta);
+
+        var tdConn = document.createElement('td');
+        tdConn.textContent = (t.connections || 0) + ' / ' + (t.numSeeders || 0);
+        tr.appendChild(tdConn);
+
+        var tdRatio = document.createElement('td');
+        tdRatio.textContent = (t.ratio == null) ? '-' : t.ratio;
+        tr.appendChild(tdRatio);
+
+        var tdOps = document.createElement('td');
+        tdOps.className = 'ops';
+        if (t.status === 'active' || t.status === 'waiting') {
+          tdOps.appendChild(opButton('暂停', function () { doOp(t.gid, 'pause'); }));
+        }
+        if (t.status === 'paused') {
+          tdOps.appendChild(opButton('继续', function () { doOp(t.gid, 'resume'); }));
+        }
+        tdOps.appendChild(opButton('删除', function () { doOp(t.gid, 'remove'); }, true));
+        tr.appendChild(tdOps);
+
+        body.appendChild(tr);
+      });
+    }
+
+    function opButton(label, fn, danger) {
+      var btn = document.createElement('button');
+      btn.className = 'sm' + (danger ? ' danger' : ' ghost');
+      btn.textContent = label;
+      btn.addEventListener('click', fn);
+      return btn;
+    }
+
+    function refreshTasks() {
+      return fetch('./api/tasks?status=' + currentStatus).then(function (r) {
+        if (!r.ok) throw new Error('任务加载失败: ' + r.status);
+        return r.json();
+      }).then(function (data) {
+        renderTasks(data.tasks || []);
+      }).catch(function (err) { showError(err.message); });
+    }
+
+    function refreshAll() {
+      refreshState();
+      refreshTasks();
+    }
+
+    function doOp(gid, op) {
+      fetch('./api/tasks/op', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gid: gid, op: op })
+      }).then(function (r) {
+        if (!r.ok) return r.json().then(function (e) { throw new Error(e.error || ('操作失败: ' + r.status)); });
+        return r.json();
+      }).then(refreshAll).catch(function (err) { showError(err.message); });
+    }
+
+    document.querySelectorAll('.tabs button').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.tabs button').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        currentStatus = btn.getAttribute('data-status');
+        refreshTasks();
+      });
+    });
+
+    document.getElementById('addUriBtn').addEventListener('click', function () {
+      var input = document.getElementById('uriInput');
+      var uri = input.value.trim();
+      if (!uri) return;
+      fetch('./api/tasks/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uri: uri })
+      }).then(function (r) {
+        if (!r.ok) return r.json().then(function (e) { throw new Error(e.error || ('添加失败: ' + r.status)); });
+        return r.json();
+      }).then(function () {
+        input.value = '';
+        refreshAll();
+      }).catch(function (err) { showError(err.message); });
+    });
+
+    document.getElementById('chooseTorrentBtn').addEventListener('click', function () {
+      document.getElementById('torrentInput').click();
+    });
+    document.getElementById('torrentInput').addEventListener('change', function (e) {
+      var file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      var fd = new FormData();
+      fd.append('torrent', file);
+      fetch('./api/tasks/upload', { method: 'POST', body: fd }).then(function (r) {
+        if (!r.ok) return r.json().then(function (e) { throw new Error(e.error || ('上传失败: ' + r.status)); });
+        return r.json();
+      }).then(refreshAll).catch(function (err) { showError(err.message); });
+    });
+
+    document.getElementById('pauseAllBtn').addEventListener('click', function () { doBulk('pauseAll'); });
+    document.getElementById('unpauseAllBtn').addEventListener('click', function () { doBulk('unpauseAll'); });
+    document.getElementById('clearStoppedBtn').addEventListener('click', function () { doBulk('clearStopped'); });
+
+    function doBulk(op) {
+      fetch('./api/tasks/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: op })
+      }).then(function (r) {
+        if (!r.ok) return r.json().then(function (e) { throw new Error(e.error || ('操作失败: ' + r.status)); });
+        return r.json();
+      }).then(refreshAll).catch(function (err) { showError(err.message); });
+    }
+
+    document.getElementById('saveSettingsBtn').addEventListener('click', function () {
+      var body = {
+        maxDownloadKiB: parseInt(document.getElementById('maxDownloadKiB').value, 10) || 0,
+        maxUploadKiB: parseInt(document.getElementById('maxUploadKiB').value, 10) || 0,
+        seedRatio: parseFloat(document.getElementById('seedRatio').value) || 0,
+        seedTimeMin: parseInt(document.getElementById('seedTimeMin').value, 10) || 0
+      };
+      fetch('./api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        if (!r.ok) return r.json().then(function (e) { throw new Error(e.error || ('保存失败: ' + r.status)); });
+        return r.json();
+      }).then(refreshAll).catch(function (err) { showError(err.message); });
+    });
+
+    refreshAll();
+    setInterval(refreshAll, 2000);
+  </script>
+</body>
+</html>
